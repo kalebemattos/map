@@ -345,6 +345,7 @@
     <button class="tab-btn" data-tab="identidade" onclick="abrirTab('identidade')">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 21h19.5m-18-18v18m10.5-18v18m6-13.5V21M6.75 6.75h.75m-.75 3h.75m-.75 3h.75m3-6h.75m-.75 3h.75m-.75 3h.75M6.75 21v-3.375c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21M3 3h12m-.75 4.5H21m-3.75 3.75h.008v.008h-.008v-.008Zm0 3h.008v.008h-.008v-.008Zm0 3h.008v.008h-.008v-.008Z"/></svg> Identidade
     </button>
+    <button class="tab-btn" data-tab="aparencia" onclick="abrirTab('aparencia')">Aparência</button>
     <button class="tab-btn" data-tab="modulos" onclick="abrirTab('modulos')">Módulos</button>
     <button class="tab-btn" data-tab="permissoes" onclick="abrirTab('permissoes')">Permissões</button>
   </div>
@@ -764,6 +765,119 @@
     </div>
   </div>
 
+  <!-- ══════════════════════════════════════
+       TAB: APARÊNCIA DA HOME
+  ══════════════════════════════════════ -->
+  <div class="tab-panel" id="tab-aparencia">
+    <div class="wrap">
+      <div class="info-box">
+        <strong>Aparência da Home</strong> — fundo, cores e efeitos da tela inicial desta campanha.
+        A prévia muda na hora; nada vai para a Home até você clicar em <strong>Salvar aparência</strong>.
+      </div>
+
+      <!-- Prévia -->
+      <div class="card">
+        <div class="card-title">Prévia</div>
+        <div id="ap-previa" style="position:relative;height:280px;border-radius:14px;overflow:hidden;background-color:var(--tema-fundo);background-image:var(--tema-imagem);background-size:cover;background-position:center;">
+          <div style="position:absolute;inset:0;background:linear-gradient(160deg,
+            color-mix(in srgb, var(--tema-fundo) calc(var(--tema-escurecer) * 1.1%), transparent) 0%,
+            color-mix(in srgb, color-mix(in srgb, var(--tema-fundo) 85%, #1a3a7a) calc(var(--tema-escurecer) * .8%), transparent) 40%,
+            color-mix(in srgb, color-mix(in srgb, var(--tema-fundo) 70%, #1e4a9a) calc(var(--tema-escurecer) * .6%), transparent) 100%);"></div>
+          <div id="ap-prev-brilho" style="position:absolute;width:260px;height:260px;left:-80px;top:-90px;border-radius:50%;filter:blur(50px);background:radial-gradient(circle, color-mix(in srgb, var(--d1) 40%, transparent), transparent 70%);"></div>
+          <div style="position:relative;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center;">
+            <div id="ap-prev-titulo" style="font-family:'Sora',sans-serif;font-weight:900;font-size:40px;line-height:1;letter-spacing:-1.5px;
+              background:linear-gradient(160deg,#fff 0%, color-mix(in srgb, var(--d1) 35%, white) 45%, color-mix(in srgb, var(--d2) 85%, white) 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;">Candidato — 2028</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+              <div style="width:180px;padding:14px;border-radius:14px;text-align:left;color:#fff;border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(12px);
+                background:color-mix(in srgb, var(--tema-painel) calc(var(--tema-painel-op) * 1%), transparent);">
+                <div id="ap-prev-icone" style="width:32px;height:32px;border-radius:9px;margin-bottom:10px;background:rgba(21,101,192,.3);"></div>
+                <div style="font-weight:700;font-size:13px;">Mapa da campanha</div>
+                <div style="font-size:11px;opacity:.55;margin-top:3px;">Lideranças por bairro</div>
+              </div>
+              <div style="width:180px;padding:14px;border-radius:14px;text-align:left;color:#fff;border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(12px);
+                background:color-mix(in srgb, var(--tema-painel) calc(var(--tema-painel-op) * 1%), transparent);">
+                <div id="ap-prev-icone2" style="width:32px;height:32px;border-radius:9px;margin-bottom:10px;background:rgba(124,58,237,.3);"></div>
+                <div style="font-weight:700;font-size:13px;">Lista de lideranças</div>
+                <div style="font-size:11px;opacity:.55;margin-top:3px;">Busca por nome e bairro</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fundo -->
+      <div class="card">
+        <div class="card-title">Fundo</div>
+        <div class="form-row" style="gap:10px;flex-wrap:wrap;">
+          <label class="checkbox-row"><input type="radio" name="ap-img-modo" value="padrao" onchange="apAtualizar()"> Imagem padrão</label>
+          <label class="checkbox-row"><input type="radio" name="ap-img-modo" value="propria" onchange="apAtualizar()"> Imagem própria</label>
+          <label class="checkbox-row"><input type="radio" name="ap-img-modo" value="nenhuma" onchange="apAtualizar()"> Sem imagem (só cor)</label>
+        </div>
+        <div class="form-row" id="ap-img-propria" style="display:none;align-items:flex-end;gap:12px;flex-wrap:wrap;">
+          <div class="form-group" style="flex:1;min-width:220px;">
+            <label>Enviar imagem</label>
+            <input type="file" id="ap-img-file" accept="image/jpeg,image/png,image/webp">
+            <span class="hint">JPEG, PNG ou WEBP. Fotos largas (paisagem) ficam melhores.</span>
+          </div>
+          <button type="button" class="btn-secondary" onclick="apEnviarImagem()" id="ap-img-btn">Enviar</button>
+          <div class="form-group" style="flex:1;min-width:220px;">
+            <label>Ou cole o link da imagem</label>
+            <input type="url" id="ap-img-url" placeholder="https://..." oninput="apAtualizar()">
+          </div>
+        </div>
+        <div class="form-row" style="gap:20px;flex-wrap:wrap;align-items:flex-end;">
+          <div class="form-group" style="flex:0 0 auto;"><label>Cor de fundo</label><input type="color" id="ap-fundo-cor" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:1;min-width:220px;">
+            <label>Escurecer a imagem: <span id="ap-escurecer-val"></span>%</label>
+            <input type="range" id="ap-escurecer" min="0" max="100" step="5" oninput="apAtualizar()">
+            <span class="hint">Mais escuro deixa os textos mais legíveis sobre fotos claras.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cartões e cores -->
+      <div class="card">
+        <div class="card-title">Cartões e cores</div>
+        <div class="form-row" style="gap:20px;flex-wrap:wrap;align-items:flex-end;">
+          <div class="form-group" style="flex:0 0 auto;"><label>Cor dos cartões</label><input type="color" id="ap-painel-cor" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:1;min-width:220px;">
+            <label>Opacidade dos cartões: <span id="ap-painel-op-val"></span>%</label>
+            <input type="range" id="ap-painel-op" min="20" max="95" step="5" oninput="apAtualizar()">
+          </div>
+        </div>
+        <div class="section-label" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span>Cores de destaque (título, brilhos, detalhes)</span>
+          <button type="button" class="btn-secondary" onclick="apUsarCoresCandidato()" style="font-size:12px;padding:6px 12px;">Usar cores do candidato</button>
+        </div>
+        <div class="form-row" style="gap:20px;">
+          <div class="form-group" style="flex:0 0 auto;"><label>Destaque 1</label><input type="color" id="ap-d1" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:0 0 auto;"><label>Destaque 2</label><input type="color" id="ap-d2" oninput="apAtualizar()"></div>
+        </div>
+        <div class="section-label">Ícones dos módulos</div>
+        <div class="form-row" style="gap:10px;flex-wrap:wrap;">
+          <label class="checkbox-row"><input type="radio" name="ap-icones" value="variados" onchange="apAtualizar()"> Cores variadas (padrão)</label>
+          <label class="checkbox-row"><input type="radio" name="ap-icones" value="campanha" onchange="apAtualizar()"> Todos na cor de destaque 1</label>
+        </div>
+      </div>
+
+      <!-- Efeitos -->
+      <div class="card">
+        <div class="card-title">Efeitos</div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <label class="checkbox-row"><input type="checkbox" id="ap-particulas" onchange="apAtualizar()"> Partículas flutuando no fundo</label>
+          <label class="checkbox-row"><input type="checkbox" id="ap-brilhos" onchange="apAtualizar()"> Brilhos coloridos no fundo</label>
+          <label class="checkbox-row"><input type="checkbox" id="ap-parallax" onchange="apAtualizar()"> Fundo acompanha o mouse</label>
+          <label class="checkbox-row"><input type="checkbox" id="ap-inclinacao" onchange="apAtualizar()"> Cartões inclinam com o mouse</label>
+        </div>
+        <div id="ap-msg" class="alert" style="display:none;margin-top:12px;"></div>
+        <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
+          <button class="btn-primary" onclick="apSalvar()">Salvar aparência</button>
+          <button class="btn-secondary" onclick="apRestaurar()">Voltar ao visual padrão</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="tab-panel" id="tab-identidade">
     <div class="wrap">
 
@@ -938,7 +1052,7 @@ function trocarCampanhaAlvo(valor) {
 function recarregarTudo() {
   carregarCandidatos(); carregarMapas(); carregarRegioes(); carregarIdentidade();
   carregarVisibilidadeMapas(); carregarCardsHome();
-  carregarCampanha(); carregarModulos(); carregarPermissoes();
+  carregarCampanha(); carregarModulos(); carregarPermissoes(); carregarAparencia();
 }
 function msg(id, texto, ok) {
   const el = document.getElementById(id);
@@ -2028,6 +2142,140 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 });
+
+/* ══════════════════════════════════════
+   APARÊNCIA DA HOME (tenant_config.tema)
+══════════════════════════════════════ */
+const AP_PADRAO = {
+  fundo_cor: '#040d1f', fundo_imagem: './img/bg-home.png', fundo_escurecer: 50,
+  painel_cor: '#08163a', painel_opacidade: 55, destaque1: '#60a5fa', destaque2: '#a78bfa',
+  particulas: true, brilhos: true, parallax: true, inclinacao: true, icones: 'variados',
+};
+let AP_DADOS = null;
+const $ap = id => document.getElementById(id);
+async function carregarAparencia() {
+  try {
+    const r = await apiFetch('/admin/config/tema');
+    AP_DADOS = await r.json();
+    apPreencher(Object.assign({}, AP_PADRAO, AP_DADOS.tema || {}));
+    const c = (AP_DADOS.candidatos || [])[0];
+    const titulo = c ? c.nome : (document.getElementById('i-nome')?.value || 'Candidato');
+    // Mesmo critério da Home: ano definido na aba Campanha, senão a próxima eleição
+    let ano = CAMPANHA?.ano_eleicao;
+    if (!ano) {
+      const hoje = new Date(); ano = hoje.getFullYear();
+      const resto = CAMPANHA?.tipo === 'municipal' ? 0 : 2;
+      const turno = a => { const d = new Date(a, 9, 1); while (d.getDay() !== 0) d.setDate(d.getDate() + 1); return d; };
+      while (ano % 4 !== resto || turno(ano) < hoje) ano++;
+    }
+    $ap('ap-prev-titulo').textContent = `${titulo} — ${ano}`;
+  } catch (e) { console.warn('[aparência]', e); }
+}
+function apPreencher(t) {
+  const modo = t.fundo_imagem === '' ? 'nenhuma' : (t.fundo_imagem === AP_PADRAO.fundo_imagem ? 'padrao' : 'propria');
+  document.querySelectorAll('input[name=ap-img-modo]').forEach(i => i.checked = i.value === modo);
+  $ap('ap-img-url').value = modo === 'propria' ? t.fundo_imagem : '';
+  $ap('ap-fundo-cor').value = t.fundo_cor;
+  $ap('ap-escurecer').value = t.fundo_escurecer;
+  $ap('ap-painel-cor').value = t.painel_cor;
+  $ap('ap-painel-op').value = t.painel_opacidade;
+  $ap('ap-d1').value = t.destaque1;
+  $ap('ap-d2').value = t.destaque2;
+  document.querySelectorAll('input[name=ap-icones]').forEach(i => i.checked = i.value === t.icones);
+  ['particulas', 'brilhos', 'parallax', 'inclinacao'].forEach(k => $ap('ap-' + k).checked = !!t[k]);
+  apAtualizar();
+}
+function apLer() {
+  const modo = document.querySelector('input[name=ap-img-modo]:checked')?.value || 'padrao';
+  const t = {
+    fundo_cor: $ap('ap-fundo-cor').value,
+    fundo_escurecer: Number($ap('ap-escurecer').value),
+    painel_cor: $ap('ap-painel-cor').value,
+    painel_opacidade: Number($ap('ap-painel-op').value),
+    destaque1: $ap('ap-d1').value,
+    destaque2: $ap('ap-d2').value,
+    icones: document.querySelector('input[name=ap-icones]:checked')?.value || 'variados',
+    particulas: $ap('ap-particulas').checked, brilhos: $ap('ap-brilhos').checked,
+    parallax: $ap('ap-parallax').checked, inclinacao: $ap('ap-inclinacao').checked,
+  };
+  if (modo === 'nenhuma') t.fundo_imagem = '';
+  else if (modo === 'propria' && $ap('ap-img-url').value.trim()) t.fundo_imagem = $ap('ap-img-url').value.trim();
+  return { t, modo };
+}
+function apAtualizar() {
+  const { t, modo } = apLer();
+  $ap('ap-img-propria').style.display = modo === 'propria' ? 'flex' : 'none';
+  $ap('ap-escurecer-val').textContent = t.fundo_escurecer;
+  $ap('ap-painel-op-val').textContent = t.painel_opacidade;
+  const img = t.fundo_imagem === '' ? 'none'
+    : `url("${(t.fundo_imagem || AP_PADRAO.fundo_imagem).replace(/"/g, '%22')}")`;
+  const p = $ap('ap-previa').style;
+  p.setProperty('--tema-fundo', t.fundo_cor);
+  p.setProperty('--tema-imagem', img);
+  p.setProperty('--tema-escurecer', t.fundo_escurecer);
+  p.setProperty('--tema-painel', t.painel_cor);
+  p.setProperty('--tema-painel-op', t.painel_opacidade);
+  p.setProperty('--d1', t.destaque1);
+  p.setProperty('--d2', t.destaque2);
+  $ap('ap-prev-brilho').style.display = t.brilhos ? '' : 'none';
+  const corIcone = t.icones === 'campanha' ? `color-mix(in srgb, ${t.destaque1} 32%, transparent)` : null;
+  $ap('ap-prev-icone').style.background  = corIcone || 'rgba(21,101,192,.3)';
+  $ap('ap-prev-icone2').style.background = corIcone || 'rgba(124,58,237,.3)';
+}
+async function apEnviarImagem() {
+  const f = $ap('ap-img-file').files[0];
+  if (!f) return msg('ap-msg', 'Escolha uma imagem primeiro.', false);
+  const btn = $ap('ap-img-btn'); btn.disabled = true; btn.textContent = 'Enviando...';
+  try {
+    const fd = new FormData(); fd.append('fundo', f);
+    const r = await apiFetch('/admin/config/fundo', { method: 'POST', body: fd });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Erro no envio');
+    $ap('ap-img-url').value = d.url;
+    apAtualizar();
+    msg('ap-msg', 'Imagem enviada. Clique em Salvar aparência para usar na Home.', true);
+  } catch (e) { msg('ap-msg', e.message, false); }
+  finally { btn.disabled = false; btn.textContent = 'Enviar'; }
+}
+function apUsarCoresCandidato() {
+  const c = (AP_DADOS?.candidatos || [])[0];
+  const cores = AP_DADOS?.cores || {};
+  const ok = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+  const d1 = [c?.cor_mapa, cores.primaria, c?.cor_texto].find(ok);
+  // Destaque 2 fecha o degradê do título sobre fundo escuro: prefere a cor clara
+  const lum = h => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; };
+  const opcoes = [c?.cor_fundo, cores.destaque, cores.secundaria, c?.cor_texto].filter(v => ok(v) && v !== d1);
+  const d2 = opcoes.find(v => lum(v) > 0.45) || opcoes[0];
+  if (!d1) return msg('ap-msg', 'Cadastre as cores do candidato na aba Candidatos primeiro.', false);
+  $ap('ap-d1').value = d1;
+  if (d2) $ap('ap-d2').value = d2;
+  apAtualizar();
+  msg('ap-msg', 'Cores do candidato aplicadas na prévia.', true);
+}
+async function apSalvar() {
+  const { t, modo } = apLer();
+  if (modo === 'propria' && !t.fundo_imagem) return msg('ap-msg', 'Envie uma imagem ou cole o link dela.', false);
+  try {
+    const r = await apiFetch('/admin/config/tema', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tema: t }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Erro ao salvar');
+    msg('ap-msg', 'Aparência salva. Recarregue a Home para ver.', true);
+  } catch (e) { msg('ap-msg', e.message, false); }
+}
+async function apRestaurar() {
+  if (!confirm('Voltar a Home desta campanha ao visual padrão?')) return;
+  try {
+    const r = await apiFetch('/admin/config/tema', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tema: null }),
+    });
+    if (!r.ok) throw new Error('Erro ao restaurar');
+    apPreencher(Object.assign({}, AP_PADRAO));
+    msg('ap-msg', 'Visual padrão restaurado.', true);
+  } catch (e) { msg('ap-msg', e.message, false); }
+}
+
 </script>
 <script src="./assets/icons.js"></script>
 </body>

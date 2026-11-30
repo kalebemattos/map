@@ -31,7 +31,7 @@ async function getConfigTenant(tenantId) {
 
   try {
     const [cfgRow, candidatos, mapas, regioes] = await Promise.all([
-      dbGet('SELECT nome_sistema, logo_url, cores, home_cards_config, tipo, cidade, cargo, modulos, permissoes, ano_eleicao FROM tenant_config WHERE tenant_id = $1', [tenantId]),
+      dbGet('SELECT nome_sistema, logo_url, cores, home_cards_config, tipo, cidade, cargo, modulos, permissoes, ano_eleicao, tema FROM tenant_config WHERE tenant_id = $1', [tenantId]),
       dbAll('SELECT chave, nome, cor_fundo, cor_texto, cor_mapa, tem_votos_2022, foto_url, nome_urna_bq, ano_eleicao_bq, cargo_bq, meta_geral FROM tenant_candidatos WHERE tenant_id = $1 ORDER BY ordem ASC', [tenantId]),
       dbAll('SELECT mapa_id AS id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes, COALESCE(visivel, true) AS visivel FROM tenant_mapas WHERE tenant_id = $1', [tenantId]),
       dbAll('SELECT chave, label, cidades, lideres FROM tenant_regioes WHERE tenant_id = $1 ORDER BY ordem ASC', [tenantId]),
@@ -44,6 +44,7 @@ async function getConfigTenant(tenantId) {
       cidade:             cfgRow?.cidade             ?? null,
       cargo:              cfgRow?.cargo              ?? null,
       ano_eleicao:        cfgRow?.ano_eleicao        ?? null,
+      tema:               cfgRow?.tema               ?? null,   // aparência da Home (null = padrão)
       modulos:            cfgRow?.modulos            ?? null,   // null = todos ligados
       permissoes:         cfgRow?.permissoes         ?? null,   // null = padrão do sistema
       nome_sistema:       cfgRow?.nome_sistema       ?? 'Gestão Política',
@@ -527,6 +528,7 @@ app.get('/api/config', async (req, res) => {
       cidade:       cfg.cidade,
       cargo:        cfg.cargo,
       ano_eleicao:  cfg.ano_eleicao,
+      tema:         cfg.tema,
       modulos:      cfg.modulos,
       nome_sistema: cfg.nome_sistema,
       logo_url:     cfg.logo_url,
@@ -3029,6 +3031,90 @@ app.post('/api/admin/config/logo', auth, withTenant, pode('config.gerenciar'), c
     res.json({ ok: true, logo_url });
   } catch (err) {
     console.error('[POST /api/admin/config/logo]', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── Aparência da Home (tenant_config.tema) ─────────────────────
+// { fundo_cor, fundo_imagem ('' = sem imagem, ausente = padrão), fundo_escurecer 0–100,
+//   painel_cor, painel_opacidade 20–95, destaque1, destaque2,
+//   particulas, brilhos, parallax, inclinacao (bool), icones: 'variados'|'campanha' }
+const TEMA_CORES = ['fundo_cor', 'painel_cor', 'destaque1', 'destaque2'];
+const TEMA_BOOL  = ['particulas', 'brilhos', 'parallax', 'inclinacao'];
+function _validarTema(t) {
+  if (t === null) return { ok: true, valor: null };
+  if (typeof t !== 'object' || Array.isArray(t)) return { ok: false, erro: 'tema inválido' };
+  const out = {};
+  for (const [k, v] of Object.entries(t)) {
+    if (k === 'fundo_imagem' && v === '') { out[k] = ''; continue; }
+    if (v === null || v === undefined || v === '') continue;
+    if (TEMA_CORES.includes(k)) {
+      if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) return { ok: false, erro: `Cor inválida em ${k}` };
+      out[k] = v;
+    } else if (TEMA_BOOL.includes(k)) {
+      out[k] = v === true || v === 'true';
+    } else if (k === 'fundo_escurecer' || k === 'painel_opacidade') {
+      const n = Number(v);
+      const [min, max] = k === 'fundo_escurecer' ? [0, 100] : [20, 95];
+      if (!Number.isFinite(n) || n < min || n > max) return { ok: false, erro: `Valor fora do limite em ${k}` };
+      out[k] = Math.round(n);
+    } else if (k === 'fundo_imagem') {
+      if (typeof v !== 'string' || v.length > 1000 || !/^(https:\/\/|\.\/img\/)/.test(v)) return { ok: false, erro: 'A imagem de fundo precisa ser um link https' };
+      out[k] = v;
+    } else if (k === 'icones') {
+      if (!['variados', 'campanha'].includes(v)) return { ok: false, erro: 'icones inválido' };
+      out[k] = v;
+    } else {
+      return { ok: false, erro: `Campo desconhecido: ${k}` };
+    }
+  }
+  return { ok: true, valor: Object.keys(out).length ? out : null };
+}
+
+app.get('/api/admin/config/tema', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
+  const cfg = await getConfigTenant(req.tenantId);
+  res.json({ tema: cfg.tema || null, cores: cfg.cores || null, candidatos: cfg.candidatos || [] });
+});
+
+// body: { tema: {...} }  ou  { tema: null } para voltar ao visual padrão
+app.put('/api/admin/config/tema', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
+  try {
+    const v = _validarTema(req.body?.tema === undefined ? null : req.body.tema);
+    if (!v.ok) return res.status(400).json({ error: v.erro });
+    await pool.query(
+      `INSERT INTO tenant_config (tenant_id, tema) VALUES ($1, $2)
+       ON CONFLICT (tenant_id) DO UPDATE SET tema = $2`,
+      [String(req.tenantId), v.valor === null ? null : JSON.stringify(v.valor)]);
+    _invalidarCacheTenant(req.tenantId);
+    res.json({ ok: true, tema: v.valor });
+  } catch (err) {
+    console.error('[PUT /api/admin/config/tema]', err);
+    res.status(500).json({ error: 'Erro ao salvar aparência' });
+  }
+});
+
+// Upload da imagem de fundo da Home (campo 'fundo'); devolve a URL — salvar o tema grava
+app.post('/api/admin/config/fundo', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, upload.single('fundo'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado' });
+    const tempPath = req.file.path;
+    const outPath  = tempPath + '.webp';
+    await sharp(tempPath)
+      .resize({ width: 2400, withoutEnlargement: true })
+      .webp({ quality: 80 })
+      .toFile(outPath);
+    try { fs.unlinkSync(tempPath); } catch {}
+    const fileBuffer = fs.readFileSync(outPath);
+    const fileName   = `${req.tenantId}/fundo_${Date.now()}.webp`;
+    const { error: uploadErr } = await supabase.storage
+      .from('logos')
+      .upload(fileName, fileBuffer, { contentType: 'image/webp', upsert: true });
+    try { fs.unlinkSync(outPath); } catch {}
+    if (uploadErr) throw uploadErr;
+    const { data } = supabase.storage.from('logos').getPublicUrl(fileName);
+    res.json({ ok: true, url: data.publicUrl });
+  } catch (err) {
+    console.error('[POST /api/admin/config/fundo]', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -6637,6 +6723,7 @@ server.listen(PORT, async () => {
     await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS modulos JSONB`);
     await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS permissoes JSONB`);
     await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS ano_eleicao INTEGER`);
+    await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS tema JSONB`);
     await pool.query(`ALTER TABLE usuarios      ADD COLUMN IF NOT EXISTS permissoes_extra JSONB`);
     console.log('[migration] multi-tenant municipal OK');
   } catch (e) {
