@@ -680,6 +680,11 @@
         ou <strong>municipal</strong> (uma cidade: mapa, cadastro e lista focados nela).
         O candidato (vereador), as cores e a logo ficam nas abas <strong>Candidatos</strong> e <strong>Identidade</strong>.
       </div>
+      <div class="info-box" style="background:#fff7ed;border-color:#fed7aa;color:#9a3412;">
+        <strong>Atenção:</strong> esta aba altera a campanha <strong id="camp-nome-atual">selecionada</strong> — não cria uma nova.
+        Para <strong>criar uma campanha nova</strong> (ex.: um vereador), use
+        <a href="./usuarios.html" style="color:#9a3412;font-weight:700;">Gestão de Acessos → + Nova campanha</a>.
+      </div>
       <div class="card">
         <div class="card-title">Tipo de campanha</div>
         <div class="form-row" style="gap:12px;flex-wrap:wrap;">
@@ -941,6 +946,8 @@ async function carregarCampanha() {
   try {
     const r = await apiFetch('/admin/config/campanha');
     CAMPANHA = await r.json();
+    const nomeEl = document.getElementById('camp-nome-atual');
+    if (nomeEl) nomeEl.textContent = '"' + (CAMPANHA.nome_sistema || 'selecionada') + '"';
     document.querySelectorAll('input[name=camp-tipo]').forEach(i => i.checked = i.value === (CAMPANHA.tipo || 'estadual'));
     document.getElementById('camp-cidade').value = CAMPANHA.cidade || '';
     document.getElementById('camp-cargo').value  = CAMPANHA.cargo  || '';
@@ -958,6 +965,13 @@ async function salvarCampanha() {
   const cidade = document.getElementById('camp-cidade').value.trim();
   const cargo  = document.getElementById('camp-cargo').value.trim();
   if (tipo === 'municipal' && !cidade) return msg('camp-msg', 'Informe a cidade da campanha municipal.', false);
+  if (CAMPANHA && tipo !== (CAMPANHA.tipo || 'estadual')) {
+    const ok = confirm(
+      `Você vai transformar a campanha "${CAMPANHA.nome_sistema || ''}" em ${tipo.toUpperCase()}.\n\n` +
+      `Isso NÃO cria uma campanha nova: os candidatos, lideranças e usuários dela continuam os mesmos.\n` +
+      `Para criar uma campanha nova, use "Gestão de Acessos → + Nova campanha".\n\nContinuar mesmo assim?`);
+    if (!ok) return;
+  }
   try {
     const r = await apiFetch('/admin/config/campanha', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
