@@ -1460,6 +1460,7 @@ setTimeout(function() {
 <script src="data.js"></script>
 <script src="votosCelia.js"></script>
 <script src="tenant.js"></script>
+<script src="modulos.js"></script>
 <script>
 // Definido ANTES do auth.js
 
@@ -1625,7 +1626,18 @@ async function renderizarCards() {
     })
 
     // Filtra os cards que devem aparecer para este usuário/tenant
-    const cardsVisiveis = CATALOGO_CARDS.filter(card => {
+    const municipal = cfg.tipo === 'municipal'
+    const mapaPrincipal = (window.Modulos && Modulos.mapaPrincipal(cfg)) || null
+    if (window.Permissoes) await Permissoes.carregar()
+
+    let cardsVisiveis = CATALOGO_CARDS.filter(card => {
+      // ── Regra 0: módulos da campanha (tenant_config.modulos) e mapas da campanha
+      if (window.Modulos && !Modulos.cardAtivo(card, cfg)) return false
+
+      // ── Regra 0b: cards de gestão seguem a permissão do usuário (nível + exceções)
+      const perm = window.Permissoes && Permissoes.permissaoDoCard(card.id)
+      if (perm) return Permissoes.pode(perm)
+
       // ── Regra 1: mapa desligado globalmente <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3"/></svg> card nunca aparece
       if (card.mapaId && card.mapaId !== 'rj') {
         if (mapaVisivel.hasOwnProperty(card.mapaId) && !mapaVisivel[card.mapaId]) {
@@ -1651,6 +1663,13 @@ async function renderizarCards() {
       return niveisConfig.includes(nivel)
     })
 
+    // Campanha municipal: o mapa da cidade vira o card principal (hero) e vem primeiro
+    if (municipal) {
+      cardsVisiveis = cardsVisiveis
+        .map(c => ({ ...c, hero: !!c.mapaId && c.mapaId === mapaPrincipal }))
+        .sort((a, b) => (b.hero ? 1 : 0) - (a.hero ? 1 : 0))
+    }
+
     // Renderiza os cards visíveis no DOM
     grid.innerHTML = cardsVisiveis.map((card, i) => `
       <a href="${card.href}" class="card ${card.cor}${card.hero ? ' card-hero' : ''}" id="${card.id}"
@@ -1669,6 +1688,9 @@ async function renderizarCards() {
 
     // Reaplica tilt 3D nos novos cards
     inicializarTiltCards()
+
+    // Veio redirecionado de um módulo desligado?
+    avisarModuloBloqueado()
 
     // Busca salas ativas para o badge de reuniões (agora que o elemento existe)
     carregarSalasAtivas()
@@ -1693,6 +1715,21 @@ async function renderizarCards() {
       </a>`).join('')
     inicializarTiltCards()
   }
+}
+
+function avisarModuloBloqueado() {
+  const id = new URLSearchParams(location.search).get('bloqueado')
+  if (!id) return
+  history.replaceState(null, '', location.pathname)
+  const m = window.Modulos && Modulos.CATALOGO.find(x => x.id === id)
+  const nome = m ? m.nome : id
+  const aviso = document.createElement('div')
+  aviso.textContent = `"${nome}" não está disponível nesta campanha.`
+  aviso.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;' +
+    'background:#1e293b;color:#fff;padding:12px 18px;border-radius:10px;font-size:14px;' +
+    'box-shadow:0 8px 24px rgba(0,0,0,.25)'
+  document.body.appendChild(aviso)
+  setTimeout(() => aviso.remove(), 4500)
 }
 
 async function carregarSalasAtivas() {
@@ -2149,7 +2186,7 @@ function renderIndicadorCampanha(candidatos, totaisGlobal, totaisRegiao = null, 
             </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;padding-left:36px;">
-            <div style="display:flex;justify-content:space-between;"><span style="font-size:11px;color:rgba(255,255,255,.4);">Ambos</span><span id="ci-reg-lid-ambos" style="font-size:11px;font-weight:700;color:rgba(255,255,255,.8);">0</span></div>
+            ${candidatos.length > 1 ? `<div style="display:flex;justify-content:space-between;"><span style="font-size:11px;color:rgba(255,255,255,.4);">Ambos</span><span id="ci-reg-lid-ambos" style="font-size:11px;font-weight:700;color:rgba(255,255,255,.8);">0</span></div>` : ``}
             ${candidatos.map(c => `<div style="display:flex;justify-content:space-between;"><span style="font-size:11px;color:rgba(255,255,255,.4);">${escHome(c.nome_urna || c.nome)}</span><span id="ci-reg-lid-${escHome(c.chave)}" style="font-size:11px;font-weight:700;color:rgba(255,255,255,.8);">0</span></div>`).join('')}
           </div>
         </div>
@@ -2215,7 +2252,7 @@ function renderIndicadorCampanha(candidatos, totaisGlobal, totaisRegiao = null, 
             </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;padding-left:36px;">
-            <div style="display:flex;justify-content:space-between;"><span style="font-size:11px;color:rgba(255,255,255,.4);">Ambos</span><span id="ci-lid-ambos" style="font-size:11px;font-weight:700;color:rgba(255,255,255,.8);">0</span></div>
+            ${candidatos.length > 1 ? `<div style="display:flex;justify-content:space-between;"><span style="font-size:11px;color:rgba(255,255,255,.4);">Ambos</span><span id="ci-lid-ambos" style="font-size:11px;font-weight:700;color:rgba(255,255,255,.8);">0</span></div>` : ``}
             ${candidatos.map(c => `<div style="display:flex;justify-content:space-between;"><span style="font-size:11px;color:rgba(255,255,255,.4);">${escHome(c.nome_urna || c.nome)}</span><span id="ci-lid-${escHome(c.chave)}" style="font-size:11px;font-weight:700;color:rgba(255,255,255,.8);">0</span></div>`).join('')}
           </div>
         </div>

@@ -181,6 +181,10 @@ function getBadge(vinculo) {
 function injetarCandidatosAngra() {
   const cands = configSistema.candidatos || []
   if (!cands.length) return
+  // Candidato único (ex.: campanha municipal de um vereador): sem opção "Ambos"
+  const unico = cands.length === 1
+  if (unico) filtroCampanha = cands[0].chave
+  const fotoCand = c => c.foto_url || `../img/${c.chave}.jpg`
 
   // 1. Seletor campanha
   const seletor = document.getElementById('seletor-campanha')
@@ -189,10 +193,10 @@ function injetarCandidatosAngra() {
       `<img src="../img/${c.chave}.jpg" onerror="this.style.display='none'" alt="">`
     ).join('')
     seletor.innerHTML =
-      `<div class="campanha-opcao ativa" data-campanha="ambos">${ambosImgs}<span>Ambos</span></div>` +
+      (unico ? '' : `<div class="campanha-opcao ativa" data-campanha="ambos">${ambosImgs}<span>Ambos</span></div>`) +
       cands.map(c => `
-        <div class="campanha-opcao" data-campanha="${c.chave}">
-          <img src="../img/${c.chave}.jpg" onerror="this.style.display='none'" alt="">
+        <div class="campanha-opcao${unico ? ' ativa' : ''}" data-campanha="${c.chave}">
+          <img src="${fotoCand(c)}" onerror="this.style.display='none'" alt="">
           <span>${c.nome}</span>
         </div>`).join('')
     seletor.querySelectorAll('.campanha-opcao').forEach(el => {
@@ -233,9 +237,14 @@ function injetarCandidatosAngra() {
   ;['lideranca-vinculo', 'edit-vinculo'].forEach(id => {
     const sel = document.getElementById(id)
     if (!sel) return
-    Array.from(sel.options).filter(o => o.value !== 'ambos').forEach(o => o.remove())
+    Array.from(sel.options).filter(o => unico || o.value !== 'ambos').forEach(o => o.remove())
     sel.insertAdjacentHTML('beforeend', optsCands)
+    if (unico) sel.value = cands[0].chave
   })
+  if (unico) {
+    const badgeEl = document.getElementById('overlay-campanha-badge')
+    if (badgeEl) badgeEl.textContent = cands[0].nome.split(' ')[0]
+  }
 
   // 4. Card de votos históricos 2022 por candidato (mesmo padrão do mapa do estado)
   const votosCardsEl = document.getElementById('bairro-votos-cards')
@@ -692,7 +701,7 @@ function renderLiderancas(bairro) {
   const countEl  = document.getElementById("liderancas-count")
   const totaisEl = document.getElementById("liderancas-totais")
   const user     = JSON.parse(localStorage.getItem('user') || '{}')
-  const isVisualizador = user.nivel === 'visualizador'
+  const isVisualizador = window.Permissoes ? !Permissoes.pode('liderancas.criar') : user.nivel === 'visualizador'
 
   lista.innerHTML = ""
 
@@ -851,7 +860,7 @@ function abrirModalLideranca(l, bairro) {
   const badgeStyle = _badge.style
   const badgeLabel = (configSistema.candidatos || []).find(c => c.chave === l.vinculo_politico)?.nome || _badge.label
   const user       = JSON.parse(localStorage.getItem('user') || '{}')
-  const podeEditar = user.nivel !== 'visualizador'
+  const podeEditar = window.Permissoes ? Permissoes.pode('liderancas.editar') : user.nivel !== 'visualizador'
 
   window._modalLiderancaData = { l, bairro: bairroRef }
 
@@ -959,7 +968,7 @@ function getRegiaoParaCidade(cidadeMae) {
 // ─────────────────────────────────────────────
 document.getElementById("add-lideranca").addEventListener("click", async () => {
   const user = JSON.parse(localStorage.getItem('user') || '{}')
-  if (user.nivel === 'visualizador') { alert('Acesso Negado.'); return }
+  if (window.Permissoes ? !Permissoes.pode('liderancas.criar') : user.nivel === 'visualizador') { alert('Acesso Negado.'); return }
 
   const nome    = document.getElementById("lideranca-nome").value.trim()
   const contato = document.getElementById("lideranca-contato").value.trim()
@@ -1025,7 +1034,7 @@ document.getElementById("add-lideranca").addEventListener("click", async () => {
 // ─────────────────────────────────────────────
 document.getElementById("salvar-exp").addEventListener("click", async () => {
   const user = JSON.parse(localStorage.getItem('user') || '{}')
-  if (user.nivel === 'visualizador') { alert('Acesso Negado.'); return }
+  if (window.Permissoes ? !Permissoes.pode('expectativa.editar') : user.nivel === 'visualizador') { alert('Acesso Negado.'); return }
   if (!bairroAtual) return
 
   const payload = { cidade: bairroAtual }

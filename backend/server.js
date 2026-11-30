@@ -31,20 +31,27 @@ async function getConfigTenant(tenantId) {
 
   try {
     const [cfgRow, candidatos, mapas, regioes] = await Promise.all([
-      dbGet('SELECT nome_sistema, logo_url, cores, home_cards_config FROM tenant_config WHERE tenant_id = $1', [tenantId]),
+      dbGet('SELECT nome_sistema, logo_url, cores, home_cards_config, tipo, cidade, cargo, modulos, permissoes FROM tenant_config WHERE tenant_id = $1', [tenantId]),
       dbAll('SELECT chave, nome, cor_fundo, cor_texto, cor_mapa, tem_votos_2022, foto_url, nome_urna_bq, ano_eleicao_bq, cargo_bq, meta_geral FROM tenant_candidatos WHERE tenant_id = $1 ORDER BY ordem ASC', [tenantId]),
       dbAll('SELECT mapa_id AS id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes, COALESCE(visivel, true) AS visivel FROM tenant_mapas WHERE tenant_id = $1', [tenantId]),
       dbAll('SELECT chave, label, cidades, lideres FROM tenant_regioes WHERE tenant_id = $1 ORDER BY ordem ASC', [tenantId]),
     ]);
 
+    // Tenant municipal nunca herda candidatos/mapas/regiões do config.js estadual
+    const municipal = cfgRow?.tipo === 'municipal';
     const data = {
+      tipo:               cfgRow?.tipo               ?? 'estadual',
+      cidade:             cfgRow?.cidade             ?? null,
+      cargo:              cfgRow?.cargo              ?? null,
+      modulos:            cfgRow?.modulos            ?? null,   // null = todos ligados
+      permissoes:         cfgRow?.permissoes         ?? null,   // null = padrão do sistema
       nome_sistema:       cfgRow?.nome_sistema       ?? 'Gestão Política',
       logo_url:           cfgRow?.logo_url           ?? null,
       cores:              cfgRow?.cores              ?? config.cores,
       home_cards_config:  cfgRow?.home_cards_config  ?? {},
-      candidatos:         candidatos.length          ? candidatos : config.candidatos,
-      mapas:              mapas.length               ? mapas      : config.mapas,
-      regioes:            regioes.length             ? regioes    : config.regioes,
+      candidatos:         (candidatos.length || municipal) ? candidatos : config.candidatos,
+      mapas:              (mapas.length      || municipal) ? mapas      : config.mapas,
+      regioes:            (regioes.length    || municipal) ? regioes    : config.regioes,
     };
 
     _tenantConfigCache.set(tenantId, { data, expiresAt: Date.now() + CONFIG_TTL_MS });
@@ -95,6 +102,69 @@ function allowAll() { return allow(...NIVEIS_TODOS); }
 
 // Helper: níveis com acesso irrestrito a dados (sem filtro de região)
 function isPrivileged(nivel) { return nivel === 'dono' || nivel === 'admin'; }
+
+/* ================= SUPERADMIN / MULTI-TENANT ================= */
+// Superadmin = usuarios.superadmin = TRUE. Checado sempre no banco (não no JWT),
+// para que revogar o acesso tenha efeito imediato.
+async function isSuperadmin(userId) {
+  if (!userId) return false;
+  try {
+    const row = await dbGet('SELECT superadmin FROM usuarios WHERE id = $1', [userId]);
+    return row?.superadmin === true;
+  } catch { return false; }
+}
+
+// Middleware: troca req.tenantId pelo tenant pedido em ?tenant_id= (só superadmin).
+// Usado nas rotas de configuração, para o superadmin configurar qualquer campanha.
+async function comTenantAlvo(req, res, next) {
+  try {
+    const alvo = await resolveTenantAlvo(req, res);
+    if (alvo === null) return;              // resposta de erro já enviada
+    req.tenantId = alvo;
+    next();
+  } catch (e) {
+    console.error('[comTenantAlvo]', e.message);
+    res.status(500).json({ error: 'Erro ao identificar a campanha' });
+  }
+}
+
+// Com todas as campanhas no mesmo site, o login identifica o tenant.
+// Por isso um login novo não pode repetir um que já exista em QUALQUER tenant.
+async function loginJaExiste(usuario, db = null) {
+  const sql = 'SELECT 1 FROM usuarios WHERE LOWER(usuario) = LOWER($1) LIMIT 1';
+  if (db) { const r = await db.query(sql, [usuario]); return r.rowCount > 0; }
+  return !!(await dbGet(sql, [usuario]));
+}
+
+async function requireSuperadmin(req, res, next) {
+  if (await isSuperadmin(req.user?.id)) return next();
+  return res.status(403).json({ error: 'Acesso restrito ao superadmin' });
+}
+
+// Resolve em qual tenant uma operação de gestão de usuários deve agir.
+// Sem tenant_id na requisição (ou igual ao próprio) → tenant do token, como sempre.
+// tenant_id diferente → só superadmin, e o tenant precisa existir.
+// Retorna o id numérico ou null (resposta de erro já enviada).
+async function resolveTenantAlvo(req, res) {
+  const pedido = req.query?.tenant_id ?? req.body?.tenant_id;
+  if (pedido === undefined || pedido === null || pedido === '') return req.tenantId;
+  const alvo = Number(pedido);
+  if (!Number.isInteger(alvo) || alvo <= 0) {
+    res.status(400).json({ error: 'tenant_id inválido' });
+    return null;
+  }
+  if (alvo === Number(req.tenantId)) return req.tenantId;
+  if (!(await isSuperadmin(req.user?.id))) {
+    res.status(403).json({ error: 'Sem permissão para gerenciar outro tenant' });
+    return null;
+  }
+  const existe = await dbGet('SELECT tenant_id FROM tenant_config WHERE tenant_id = $1', [String(alvo)]);
+  if (!existe) {
+    res.status(404).json({ error: 'Tenant não encontrado' });
+    return null;
+  }
+  return alvo;
+}
 
 const app = express();
 app.use(
@@ -305,6 +375,128 @@ async function otimizarImagem(caminhoArquivo) {
 
 /* ================= CONFIG PÚBLICA ================= */
 // Sem autenticação — identifica o tenant pelo JWT (se presente) ou ?tenant=xxx
+/* ================= PERMISSÕES (nível + exceções por usuário) ================= */
+// Ordem de decisão para uma ação:
+//   1. exceção do usuário   (usuarios.permissoes_extra  { acao: true|false })
+//   2. matriz da campanha   (tenant_config.permissoes   { nivel: { acao: true|false } })
+//   3. padrão do sistema    (PERMISSOES_CATALOGO[].padrao — igual ao comportamento antigo)
+// 'todos'  = qualquer nível;  'editores' = todos menos visualizador.
+const PERMISSOES_CATALOGO = [
+  { id: 'liderancas.criar',      grupo: 'Lideranças',     nome: 'Cadastrar lideranças',              padrao: 'editores' },
+  { id: 'liderancas.editar',     grupo: 'Lideranças',     nome: 'Editar lideranças',                 padrao: 'editores' },
+  { id: 'liderancas.excluir',    grupo: 'Lideranças',     nome: 'Excluir lideranças',                padrao: 'editores' },
+  { id: 'liderancas.ranking',    grupo: 'Lideranças',     nome: 'Ver ranking de cadastros',          padrao: ['dono', 'admin'] },
+  { id: 'expectativa.editar',    grupo: 'Lideranças',     nome: 'Editar expectativa de votos',       padrao: 'editores' },
+  { id: 'gastos.lancar',         grupo: 'Lideranças',     nome: 'Lançar gastos',                     padrao: 'editores' },
+  { id: 'cadastro_link.gerar',   grupo: 'Lideranças',     nome: 'Gerar link de cadastro público',    padrao: ['dono', 'admin'] },
+  { id: 'dobradas.criar',        grupo: 'Dobradas',       nome: 'Cadastrar dobradas',                padrao: 'editores' },
+  { id: 'dobradas.editar',       grupo: 'Dobradas',       nome: 'Editar e excluir dobradas',         padrao: ['dono', 'admin'] },
+  { id: 'mapa.anotar',           grupo: 'Mapa',           nome: 'Criar pins e observações no mapa',  padrao: 'editores' },
+  { id: 'agenda.editar',         grupo: 'Agenda',         nome: 'Criar e editar eventos',            padrao: 'editores' },
+  { id: 'agenda.excluir',        grupo: 'Agenda',         nome: 'Excluir eventos',                   padrao: ['dono', 'admin', 'lider_regiao'] },
+  { id: 'agenda.insights',       grupo: 'Agenda',         nome: 'Ver insights da agenda',            padrao: ['dono', 'admin', 'lider_regiao'] },
+  { id: 'reunioes.criar',        grupo: 'Videoconferência', nome: 'Criar e encerrar salas',          padrao: 'todos' },
+  { id: 'organograma.editar',    grupo: 'Organograma',    nome: 'Editar organograma',                padrao: ['dono', 'admin'] },
+  { id: 'dashboard.ver',         grupo: 'Gestão',         nome: 'Ver painéis e indicadores (Visão Geral)', padrao: ['dono', 'admin'] },
+  { id: 'avisos.enviar',         grupo: 'Gestão',         nome: 'Enviar avisos para a equipe',       padrao: ['dono', 'admin'] },
+  { id: 'usuarios.gerenciar',    grupo: 'Gestão',         nome: 'Gerenciar usuários',                padrao: ['dono', 'admin'] },
+  { id: 'config.gerenciar',      grupo: 'Gestão',         nome: 'Alterar configurações da campanha', padrao: ['dono'] },
+  { id: 'analise.ver',           grupo: 'Análise',        nome: 'Usar a Análise Eleitoral',          padrao: 'todos' },
+  { id: 'ia.usar',               grupo: 'Análise',        nome: 'Usar a Alice (IA)',                 padrao: 'todos' },
+];
+const PERMISSOES_IDS = new Set(PERMISSOES_CATALOGO.map(p => p.id));
+// O dono nunca perde estas — evita trancar a campanha para fora das próprias configurações
+const PERMISSOES_FIXAS_DONO = new Set(['usuarios.gerenciar', 'config.gerenciar']);
+
+function permissaoPadrao(acao, nivel) {
+  const p = PERMISSOES_CATALOGO.find(x => x.id === acao);
+  if (!p) return false;
+  if (p.padrao === 'todos') return true;
+  if (p.padrao === 'editores') return nivel !== 'visualizador';
+  return Array.isArray(p.padrao) && p.padrao.includes(nivel);
+}
+
+// Cache curto das exceções por usuário (invalidado ao editar o usuário)
+const _permExtraCache = new Map();
+const PERM_EXTRA_TTL = 30 * 1000;
+async function permissoesExtraUsuario(userId) {
+  const c = _permExtraCache.get(userId);
+  if (c && c.expiresAt > Date.now()) return c.data;
+  let data = null;
+  try {
+    const row = await dbGet('SELECT permissoes_extra FROM usuarios WHERE id = $1', [userId]);
+    data = row?.permissoes_extra || null;
+  } catch { data = null; }
+  _permExtraCache.set(userId, { data, expiresAt: Date.now() + PERM_EXTRA_TTL });
+  return data;
+}
+function invalidarPermissoesUsuario(userId) { _permExtraCache.delete(userId); }
+
+function _decidir(acao, nivel, matriz, extra) {
+  if (nivel === 'dono' && PERMISSOES_FIXAS_DONO.has(acao)) return true;
+  if (extra && typeof extra[acao] === 'boolean') return extra[acao];
+  const doNivel = matriz && matriz[nivel];
+  if (doNivel && typeof doNivel[acao] === 'boolean') return doNivel[acao];
+  return permissaoPadrao(acao, nivel);
+}
+
+async function permissoesEfetivas(user, tenantId) {
+  const cfg = await getConfigTenant(tenantId);
+  const extra = await permissoesExtraUsuario(user.id);
+  const out = {};
+  for (const p of PERMISSOES_CATALOGO) out[p.id] = _decidir(p.id, user.nivel, cfg.permissoes, extra);
+  return out;
+}
+
+async function temPermissao(req, acao) {
+  if (!req.user) return false;
+  const cfg = await getConfigTenant(req.tenantId);
+  const extra = await permissoesExtraUsuario(req.user.id);
+  return _decidir(acao, req.user.nivel, cfg.permissoes, extra);
+}
+
+// Middleware: pode('liderancas.criar')
+function pode(acao) {
+  return async (req, res, next) => {
+    try {
+      if (await temPermissao(req, acao)) return next();
+    } catch (e) {
+      console.error('[permissao]', acao, e.message);
+    }
+    return res.status(403).json({ error: 'Você não tem permissão para esta ação', permissao: acao });
+  };
+}
+
+function _validarMapaPermissoes(obj) {
+  if (obj === null) return true;
+  if (typeof obj !== 'object' || Array.isArray(obj)) return false;
+  return Object.entries(obj).every(([k, v]) => PERMISSOES_IDS.has(k) && typeof v === 'boolean');
+}
+
+/* ================= MÓDULOS POR CAMPANHA ================= */
+// Rotas de API que pertencem a um único módulo. Se o módulo estiver desligado
+// em tenant_config.modulos, a rota responde 403. (Rotas compartilhadas por
+// várias telas — agenda, organograma, salas — ficam para as permissões.)
+const MODULOS_API = [
+  ['/api/eleicoes', 'analise'],
+];
+app.use(async (req, res, next) => {
+  const regra = MODULOS_API.find(([pref]) => req.path === pref || req.path.startsWith(pref + '/'));
+  if (!regra) return next();
+  const h = req.headers.authorization || '';
+  if (!h.startsWith('Bearer ')) return next();      // a própria rota trata a falta de token
+  let tenantId;
+  try { tenantId = jwt.verify(h.slice(7), process.env.JWT_SECRET).tenantId; } catch { return next(); }
+  if (tenantId == null) return next();
+  try {
+    const cfg = await getConfigTenant(tenantId);
+    if (Array.isArray(cfg.modulos) && !cfg.modulos.includes(regra[1])) {
+      return res.status(403).json({ error: 'Módulo desativado nesta campanha', modulo: regra[1] });
+    }
+  } catch (_) { /* na dúvida, não bloqueia */ }
+  next();
+});
+
 app.get('/api/config', async (req, res) => {
   try {
     let tenantId = req.query.tenant ?? null;
@@ -330,12 +522,16 @@ app.get('/api/config', async (req, res) => {
     const cfg = await getConfigTenant(tenantId);
 
     res.json({
+      tipo:         cfg.tipo,
+      cidade:       cfg.cidade,
+      cargo:        cfg.cargo,
+      modulos:      cfg.modulos,
       nome_sistema: cfg.nome_sistema,
       logo_url:     cfg.logo_url,
       cores:        cfg.cores,
       candidatos:   cfg.candidatos,
-      mapas:        cfg.mapas.map(({ id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes }) => ({
-        id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes,
+      mapas:        cfg.mapas.map(({ id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes, visivel }) => ({
+        id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes, visivel: visivel !== false,
       })),
       regioes:      cfg.regioes.map(({ chave, label, cidades, lideres }) => ({
         chave, label, cidades, lideres,
@@ -367,12 +563,12 @@ app.post('/api/login', loginLimiter, async (req, res) => {
       // Filtro preciso por tenant — evita ambiguidade quando o mesmo username
       // existe em tenants diferentes com senhas distintas.
       users = await dbAll(
-        'SELECT id, usuario, senha_hash, nome, nivel, regiao_vinculada, tenant_id FROM usuarios WHERE LOWER(usuario) = $1 AND tenant_id = $2',
+        'SELECT id, usuario, senha_hash, nome, nivel, regiao_vinculada, tenant_id, COALESCE(superadmin, false) AS superadmin FROM usuarios WHERE LOWER(usuario) = $1 AND tenant_id = $2',
         [usuario, tenantId]
       );
     } else {
       users = await dbAll(
-        'SELECT id, usuario, senha_hash, nome, nivel, regiao_vinculada, tenant_id FROM usuarios WHERE LOWER(usuario) = $1 ORDER BY tenant_id ASC',
+        'SELECT id, usuario, senha_hash, nome, nivel, regiao_vinculada, tenant_id, COALESCE(superadmin, false) AS superadmin FROM usuarios WHERE LOWER(usuario) = $1 ORDER BY tenant_id ASC',
         [usuario]
       );
     }
@@ -382,10 +578,16 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     }
 
     // Verifica bcrypt em cada registro até achar o correto
-    let user = null;
+    // Testa todos para detectar ambiguidade (mesmo login + mesma senha em 2 tenants,
+    // só possível em contas antigas). Nesse caso mantém o comportamento anterior
+    // (menor tenant_id) e registra aviso — contas novas já nascem com login único.
+    let user = null, matches = 0;
     for (const candidate of users) {
       const ok = await bcrypt.compare(senha, candidate.senha_hash);
-      if (ok) { user = candidate; break; }
+      if (ok) { matches++; if (!user) user = candidate; }
+    }
+    if (matches > 1) {
+      console.warn(`[login] '${usuario}' tem a mesma senha em ${matches} tenants — entrou no tenant ${user.tenant_id}. Renomeie o login duplicado.`);
     }
 
     if (!user) {
@@ -429,7 +631,9 @@ res.json({
     id: user.id,
     nome: user.nome,
     nivel: user.nivel,
-    regiao: user.regiao_vinculada
+    regiao: user.regiao_vinculada,
+    tenantId: user.tenant_id,
+    superadmin: user.superadmin === true
   }
 });
 
@@ -515,7 +719,7 @@ async function salvarExpectativaHelper(cidade, expectativas, regiao, mapa, tenan
   );
 }
 
-app.post('/api/expectativa-cidade', auth, withTenant, async (req, res) => {
+app.post('/api/expectativa-cidade', auth, withTenant, pode('expectativa.editar'), async (req, res) => {
   const { cidade, expectativas } = req.body;
   if (!cidade) return res.status(400).json({ error: 'Cidade não informada' });
   try {
@@ -578,7 +782,7 @@ function normalizarNome(str) {
 app.post('/api/gastos',
   auth,
   withTenant,
-  allowAll(),
+  pode('gastos.lancar'),
   async (req, res) => {
 
   try {
@@ -719,7 +923,7 @@ app.post('/api/liderancas',
   createLiderancaLimiter,
   auth,
   withTenant,
-  allowAll(),
+  pode('liderancas.criar'),
   upload.single('foto'),
   async (req, res) => {
   const client = await pool.connect();
@@ -797,6 +1001,11 @@ app.post('/api/liderancas',
     let mapaFinal  = mapa  || null;
     let cidadeFinal = cidade;
     let bairroFinal = bairro || null;
+    // Campanha municipal: toda liderança pertence ao mapa da cidade da campanha
+    if (!mapaFinal) {
+      const cfgT = await getConfigTenant(req.tenantId);
+      if (cfgT.tipo === 'municipal' && cfgT.mapas && cfgT.mapas[0]) mapaFinal = cfgT.mapas[0].id;
+    }
     if (!mapaFinal) {
       const bairroCheck = await pool.query(
         `SELECT 1 FROM expectativa_cidade WHERE tenant_id=$1 AND mapa='rjcapital' AND LOWER(cidade)=LOWER($2) LIMIT 1`,
@@ -874,7 +1083,7 @@ app.get('/api/liderancas/por-regiao', auth, withTenant, async (req, res) => {
 // GET /api/liderancas/ranking-cadastros
 // Retorna quantas pessoas cada usuário cadastrou, ordenado do maior para o menor.
 // Restrito a admin/dono para proteger dados internos.
-app.get('/api/liderancas/ranking-cadastros', auth, withTenant, allow('admin', 'dono'), async (req, res) => {
+app.get('/api/liderancas/ranking-cadastros', auth, withTenant, pode('liderancas.ranking'), async (req, res) => {
   try {
     const { rows } = await pool.query(`
       SELECT
@@ -927,7 +1136,7 @@ app.get('/api/liderancas/geo', auth, withTenant, async (req, res) => {
 });
 
 /* ================= EXCLUIR LIDERANÇA ================= */
-app.delete('/api/liderancas/:id', auth, withTenant, allowAll(), async (req, res) => {
+app.delete('/api/liderancas/:id', auth, withTenant, pode('liderancas.excluir'), async (req, res) => {
   try {
     const { id } = req.params;
     let result;
@@ -947,7 +1156,7 @@ app.delete('/api/liderancas/:id', auth, withTenant, allowAll(), async (req, res)
 });
 
 /* ================= EDITAR LIDERANÇA ================= */
-app.put('/api/liderancas/:id', auth, withTenant, allowAll(), upload.single('foto'), async (req, res) => {
+app.put('/api/liderancas/:id', auth, withTenant, pode('liderancas.editar'), upload.single('foto'), async (req, res) => {
   const client = await pool.connect();
   try {
     const { id } = req.params;
@@ -1160,7 +1369,7 @@ app.get('/api/observacoes', auth, withTenant, async (req, res) => {
 app.post('/api/observacoes',
   auth,
   withTenant,
-  allowAll(),
+  pode('mapa.anotar'),
   async (req, res) => {
   try {
     const { cidade, text } = req.body;
@@ -1186,7 +1395,7 @@ app.post('/api/observacoes',
 app.delete('/api/observacoes/:id',
   auth,
   withTenant,
-  allowAll(),
+  pode('mapa.anotar'),
   async (req, res) => {
   try {
     const { id } = req.params;
@@ -1256,7 +1465,7 @@ app.get('/api/expectativa-cidade-todas', auth, withTenant, async (req, res) => {
 
 // ─── EXPECTATIVA ANGRA (isolada por mapa='angra') ───────────────────────────
 
-app.post('/api/expectativa-angra', auth, withTenant, async (req, res) => {
+app.post('/api/expectativa-angra', auth, withTenant, pode('expectativa.editar'), async (req, res) => {
   const { cidade, expectativas } = req.body;
   if (!cidade) return res.status(400).json({ error: 'Cidade não informada' });
   try {
@@ -1285,7 +1494,7 @@ app.get('/api/expectativa-angra-todas', auth, withTenant, async (req, res) => {
 
 // ─── EXPECTATIVA RJ CAPITAL (isolada por mapa='rjcapital') ──────────────────
 
-app.post('/api/expectativa-rjcapital', auth, withTenant, async (req, res) => {
+app.post('/api/expectativa-rjcapital', auth, withTenant, pode('expectativa.editar'), async (req, res) => {
   const { cidade, expectativas } = req.body;
   if (!cidade) return res.status(400).json({ error: 'Cidade não informada' });
   try {
@@ -1314,7 +1523,7 @@ app.get('/api/expectativa-rjcapital-todas', auth, withTenant, async (req, res) =
 
 // ─── EXPECTATIVA PIRAÍ (isolada por mapa='pirai') ────────────────────────────
 
-app.post('/api/expectativa-pirai', auth, withTenant, async (req, res) => {
+app.post('/api/expectativa-pirai', auth, withTenant, pode('expectativa.editar'), async (req, res) => {
   const { cidade, expectativas } = req.body;
   if (!cidade) return res.status(400).json({ error: 'Cidade não informada' });
   try {
@@ -1344,7 +1553,7 @@ app.get('/api/expectativa-pirai-todas', auth, withTenant, async (req, res) => {
 app.post('/api/pins',
   auth,
   withTenant,
-  allowAll(),
+  pode('mapa.anotar'),
   async (req, res) => {
 
   const { cidade, tipo, lat, lng, descricao, mapa_id } = req.body;
@@ -1405,7 +1614,7 @@ app.get('/api/pins', auth, withTenant, async (req, res) => {
 app.delete('/api/pins/:id',
   auth,
   withTenant,
-  allowAll(),
+  pode('mapa.anotar'),
   async (req, res) => {
 
   const id = req.params.id;
@@ -1433,7 +1642,7 @@ app.delete('/api/pins/:id',
 app.put('/api/pins/:id',
   auth,
   withTenant,
-  allowAll(),
+  pode('mapa.anotar'),
   async (req, res) => {
 
   const { id } = req.params;
@@ -1628,7 +1837,7 @@ app.post('/api/usuarios',
   createUserLimiter,
   auth,
   withTenant,
-  allow('dono', 'admin'),
+  pode('usuarios.gerenciar'),
   async (req, res) => {
 
   try {
@@ -1653,13 +1862,16 @@ if (!niveisPermitidos.includes(nivel)) {
 }
 
 // Admin não pode criar usuários com nível dono
-if (req.user.nivel === 'admin' && nivel === 'dono') {
-  return res.status(403).json({ error: 'Administradores não podem criar usuários com nível Dono.' });
+if (req.user.nivel !== 'dono' && nivel === 'dono') {
+  return res.status(403).json({ error: 'Só o Dono pode criar usuários com nível Dono.' });
 }
 
     
-    // Verifica se o usuário já existe dentro do tenant
-    const existe = await dbGet('SELECT id FROM usuarios WHERE usuario = $1 AND tenant_id = $2', [usuario, req.tenantId]);
+    const tenantAlvo = await resolveTenantAlvo(req, res);
+    if (tenantAlvo === null) return;
+
+    // Login é único entre todas as campanhas (o login decide o tenant)
+    const existe = await loginJaExiste(usuario);
     if (existe) {
       return res.status(400).json({ error: 'Este login já está em uso.' });
     }
@@ -1671,7 +1883,7 @@ if (req.user.nivel === 'admin' && nivel === 'dono') {
     // Salva no banco de dados
     await pool.query(
       'INSERT INTO usuarios (usuario, senha_hash, nome, nivel, regiao_vinculada, tenant_id) VALUES ($1, $2, $3, $4, $5, $6)',
-      [usuario, hash, nome, nivel, regiao_vinculada, req.tenantId]
+      [usuario, hash, nome, nivel, regiao_vinculada, tenantAlvo]
     );
 
     res.json({ ok: true, message: 'Usuário criado com sucesso!' });
@@ -1684,12 +1896,14 @@ if (req.user.nivel === 'admin' && nivel === 'dono') {
 app.get('/api/usuarios',
   auth,
   withTenant,
-  allow('dono', 'admin'),
+  pode('usuarios.gerenciar'),
   async (req, res) => {
   try {
+    const tenantAlvo = await resolveTenantAlvo(req, res);
+    if (tenantAlvo === null) return;
     const users = await dbAll(
-      'SELECT id, usuario, nome, nivel, regiao_vinculada, foto_url, contato, lider_principal FROM usuarios WHERE tenant_id = $1',
-      [req.tenantId]
+      'SELECT id, usuario, nome, nivel, regiao_vinculada, foto_url, contato, lider_principal, permissoes_extra FROM usuarios WHERE tenant_id = $1',
+      [tenantAlvo]
     );
     res.json(users);
   } catch (err) {
@@ -1699,10 +1913,22 @@ app.get('/api/usuarios',
 
 // Rota para editar usuário
 // Admin pode editar qualquer usuário exceto os de nível dono
-app.put('/api/usuarios/:id', auth, withTenant, allow('dono', 'admin'), upload.single('foto'), async (req, res) => {
+app.put('/api/usuarios/:id', auth, withTenant, pode('usuarios.gerenciar'), upload.single('foto'), async (req, res) => {
   try {
     const { id } = req.params;
     const { nome, nivel, regiao_vinculada, senha, contato, lider_principal } = req.body;
+    // Exceções de permissão (pode vir como texto JSON quando o form é multipart)
+    let permissoesExtra = req.body.permissoes_extra;
+    if (typeof permissoesExtra === 'string') {
+      try { permissoesExtra = permissoesExtra === '' ? null : JSON.parse(permissoesExtra); }
+      catch { return res.status(400).json({ error: 'permissoes_extra inválido' }); }
+    }
+    if (permissoesExtra !== undefined && !_validarMapaPermissoes(permissoesExtra)) {
+      return res.status(400).json({ error: 'permissoes_extra inválido' });
+    }
+    if (permissoesExtra && Object.keys(permissoesExtra).length === 0) permissoesExtra = null;
+    const tenantAlvo = await resolveTenantAlvo(req, res);
+    if (tenantAlvo === null) return;
 
     const niveisPermitidos = NIVEIS_TODOS;
     if (nivel && !niveisPermitidos.includes(nivel)) {
@@ -1710,11 +1936,11 @@ app.put('/api/usuarios/:id', auth, withTenant, allow('dono', 'admin'), upload.si
     }
 
     // Admin não pode editar usuários dono nem promover alguém a dono
-    if (req.user.nivel === 'admin') {
-      const alvo = await dbGet('SELECT nivel FROM usuarios WHERE id = $1 AND tenant_id = $2', [id, req.tenantId]);
+    if (req.user.nivel !== 'dono') {
+      const alvo = await dbGet('SELECT nivel FROM usuarios WHERE id = $1 AND tenant_id = $2', [id, tenantAlvo]);
       if (!alvo) return res.status(404).json({ error: 'Usuário não encontrado.' });
-      if (alvo.nivel === 'dono') return res.status(403).json({ error: 'Administradores não podem editar usuários com nível Dono.' });
-      if (nivel === 'dono') return res.status(403).json({ error: 'Administradores não podem promover usuários para o nível Dono.' });
+      if (alvo.nivel === 'dono') return res.status(403).json({ error: 'Só o Dono pode editar usuários com nível Dono.' });
+      if (nivel === 'dono') return res.status(403).json({ error: 'Só o Dono pode promover usuários para o nível Dono.' });
     }
 
     // Monta os campos a atualizar dinamicamente
@@ -1727,6 +1953,7 @@ app.put('/api/usuarios/:id', auth, withTenant, allow('dono', 'admin'), upload.si
     if (regiao_vinculada !== undefined) { fields.push(`regiao_vinculada = $${idx++}`); values.push(regiao_vinculada); }
     if (contato !== undefined)          { fields.push(`contato = $${idx++}`);          values.push(contato); }
     if (lider_principal !== undefined)  { fields.push(`lider_principal = $${idx++}`);  values.push(lider_principal === 'true' || lider_principal === true); }
+    if (permissoesExtra !== undefined)  { fields.push(`permissoes_extra = $${idx++}`); values.push(permissoesExtra === null ? null : JSON.stringify(permissoesExtra)); }
     if (senha) {
       const hash = await require('bcrypt').hash(senha, 10);
       fields.push(`senha_hash = $${idx++}`);
@@ -1745,13 +1972,14 @@ app.put('/api/usuarios/:id', auth, withTenant, allow('dono', 'admin'), upload.si
     if (!fields.length) return res.status(400).json({ error: 'Nenhum campo para atualizar.' });
 
     values.push(id);
-    values.push(req.tenantId);
+    values.push(tenantAlvo);
     const result = await pool.query(
       `UPDATE usuarios SET ${fields.join(', ')} WHERE id = $${idx} AND tenant_id = $${idx + 1}`,
       values
     );
 
     if (result.rowCount === 0) return res.status(404).json({ error: 'Usuário não encontrado.' });
+    invalidarPermissoesUsuario(id);
     res.json({ ok: true });
   } catch (err) {
     console.error('Erro ao editar usuário:', err);
@@ -1777,19 +2005,22 @@ app.get('/api/lideres-regiao', auth, withTenant, async (req, res) => {
 
 // Rota para excluir usuário
 // Admin pode excluir qualquer usuário exceto os de nível dono
-app.delete('/api/usuarios/:id', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.delete('/api/usuarios/:id', auth, withTenant, pode('usuarios.gerenciar'), async (req, res) => {
 
   try {
+    const tenantAlvo = await resolveTenantAlvo(req, res);
+    if (tenantAlvo === null) return;
+
     // Admin não pode excluir usuários dono
-    if (req.user.nivel === 'admin') {
-      const alvo = await dbGet('SELECT nivel FROM usuarios WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
+    if (req.user.nivel !== 'dono') {
+      const alvo = await dbGet('SELECT nivel FROM usuarios WHERE id = $1 AND tenant_id = $2', [req.params.id, tenantAlvo]);
       if (!alvo) return res.status(404).json({ error: 'Usuário não encontrado.' });
-      if (alvo.nivel === 'dono') return res.status(403).json({ error: 'Administradores não podem excluir usuários com nível Dono.' });
+      if (alvo.nivel === 'dono') return res.status(403).json({ error: 'Só o Dono pode excluir usuários com nível Dono.' });
     }
 
     const result = await pool.query(
       'DELETE FROM usuarios WHERE id = $1 AND tenant_id = $2',
-      [req.params.id, req.tenantId]
+      [req.params.id, tenantAlvo]
     );
 
     if (result.rowCount === 0) {
@@ -1962,7 +2193,7 @@ app.get('/api/aniversariantes', auth, withTenant, async (req, res) => {
 });
 
 // Expectativa vs Mapeado por região
-app.get('/api/dashboard/expectativa-regioes', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.get('/api/dashboard/expectativa-regioes', auth, withTenant, pode('dashboard.ver'), async (req, res) => {
   try {
     const t = req.tenantId;
     const candidatos = await dbAll(
@@ -2051,7 +2282,7 @@ app.get('/api/dashboard/expectativa-regioes', auth, withTenant, allow('dono', 'a
 // GET /api/export-dados-regioes — retorna JSON com metas por candidato,
 // lideranças + dobradas por candidato, e nº de líderes por cidade.
 // Admin/dono only.
-app.get('/api/export-dados-regioes', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.get('/api/export-dados-regioes', auth, withTenant, pode('dashboard.ver'), async (req, res) => {
   try {
     const t = req.tenantId;
 
@@ -2141,7 +2372,7 @@ app.get('/api/export-dados-regioes', auth, withTenant, allow('dono', 'admin'), a
 app.post("/api/salas-video",
   auth,
   withTenant,
-  allowAll(),
+  pode('reunioes.criar'),
   async (req, res) => {
     try {
       const { nome, regiao } = req.body;
@@ -2179,7 +2410,7 @@ app.get("/api/salas-video", auth, withTenant, async (req, res) => {
 app.delete("/api/salas-video/:id",
   auth,
   withTenant,
-  allowAll(),
+  pode('reunioes.criar'),
   async (req, res) => {
     try {
       const { id } = req.params;
@@ -2244,7 +2475,7 @@ app.get('/api/dobradas', auth, withTenant, async (req, res) => {
 });
 
 // POST nova dobrada (aceita foto via multipart)
-app.post('/api/dobradas', auth, withTenant, allowAll(), upload.single('foto'), async (req, res) => {
+app.post('/api/dobradas', auth, withTenant, pode('dobradas.criar'), upload.single('foto'), async (req, res) => {
   const { cidade, vinculo_politico, parceiro_nome, parceiro_cargo, responsavel, votos_oferecidos, votos_candidato, mapa } = req.body;
   if (!cidade || !vinculo_politico || !parceiro_nome) {
     return res.status(400).json({ error: 'Campos obrigatórios: cidade, vinculo_politico, parceiro_nome' });
@@ -2276,7 +2507,7 @@ app.post('/api/dobradas', auth, withTenant, allowAll(), upload.single('foto'), a
 });
 
 // PUT editar dobrada
-app.put('/api/dobradas/:id', auth, withTenant, allow('dono', 'admin'), upload.single('foto'), async (req, res) => {
+app.put('/api/dobradas/:id', auth, withTenant, pode('dobradas.editar'), upload.single('foto'), async (req, res) => {
   const { parceiro_nome, parceiro_cargo, responsavel, votos_oferecidos, votos_candidato, vinculo_politico } = req.body;
   try {
     // Se uma nova foto foi enviada, faz upload no Supabase
@@ -2317,7 +2548,7 @@ app.put('/api/dobradas/:id', auth, withTenant, allow('dono', 'admin'), upload.si
 });
 
 // DELETE dobrada
-app.delete('/api/dobradas/:id', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.delete('/api/dobradas/:id', auth, withTenant, pode('dobradas.editar'), async (req, res) => {
   try {
     await dbRun('DELETE FROM dobradas WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     res.json({ ok: true });
@@ -2463,7 +2694,7 @@ socket.emit("lista-online", usuariosDoMesmoTenant);
 /* ================= DASHBOARD COMMAND CENTER ================= */
 
 // KPIs gerais
-app.get('/api/dashboard/kpis', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.get('/api/dashboard/kpis', auth, withTenant, pode('dashboard.ver'), async (req, res) => {
   try {
     const t = req.tenantId;
 
@@ -2571,7 +2802,7 @@ app.get('/api/dashboard/kpis', auth, withTenant, allow('dono', 'admin'), async (
 });
 
 // Ranking de lideranças por votos
-app.get('/api/dashboard/ranking', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.get('/api/dashboard/ranking', auth, withTenant, pode('dashboard.ver'), async (req, res) => {
   try {
     const rows = await dbAll(`
       SELECT
@@ -2595,7 +2826,7 @@ app.get('/api/dashboard/ranking', auth, withTenant, allow('dono', 'admin'), asyn
 });
 
 // Alertas de risco
-app.get('/api/dashboard/alertas', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.get('/api/dashboard/alertas', auth, withTenant, pode('dashboard.ver'), async (req, res) => {
   try {
     const t = req.tenantId;
 
@@ -2651,7 +2882,7 @@ app.get('/api/dashboard/alertas', auth, withTenant, allow('dono', 'admin'), asyn
 });
 
 // Crescimento: gastos e votos por mês
-app.get('/api/dashboard/crescimento', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.get('/api/dashboard/crescimento', auth, withTenant, pode('dashboard.ver'), async (req, res) => {
   try {
     const t = req.tenantId;
 
@@ -2687,7 +2918,7 @@ app.get('/api/dashboard/crescimento', auth, withTenant, allow('dono', 'admin'), 
 });
 
 // Agenda inteligente — sugestões estratégicas
-app.get('/api/dashboard/agenda', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.get('/api/dashboard/agenda', auth, withTenant, pode('dashboard.ver'), async (req, res) => {
   try {
     const t = req.tenantId;
 
@@ -2736,7 +2967,7 @@ app.get('/api/dashboard/agenda', auth, withTenant, allow('dono', 'admin'), async
 /* ================= ADMIN — CONFIG DO TENANT ================= */
 
 // GET config completa do tenant
-app.get('/api/admin/config', auth, withTenant, allow('dono'), async (req, res) => {
+app.get('/api/admin/config', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   try {
     res.json(await getConfigTenant(req.tenantId));
   } catch (err) {
@@ -2745,7 +2976,7 @@ app.get('/api/admin/config', auth, withTenant, allow('dono'), async (req, res) =
 });
 
 // PUT identidade visual e nome do sistema
-app.put('/api/admin/config/geral', auth, withTenant, allow('dono'), async (req, res) => {
+app.put('/api/admin/config/geral', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   const { nome_sistema, logo_url, cores } = req.body;
   await pool.query(
     `INSERT INTO tenant_config (tenant_id, nome_sistema, logo_url, cores)
@@ -2761,7 +2992,7 @@ app.put('/api/admin/config/geral', auth, withTenant, allow('dono'), async (req, 
 });
 
 // POST upload de logo do tenant (multipart/form-data, campo 'logo')
-app.post('/api/admin/config/logo', auth, withTenant, allow('dono'), upload.single('logo'), async (req, res) => {
+app.post('/api/admin/config/logo', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, upload.single('logo'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado' });
 
@@ -2802,14 +3033,14 @@ app.post('/api/admin/config/logo', auth, withTenant, allow('dono'), upload.singl
 
 // ── Candidatos ───────────────────────────────────────────────────────────────
 
-app.get('/api/admin/config/candidatos', auth, withTenant, allow('dono'), async (req, res) => {
+app.get('/api/admin/config/candidatos', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   res.json(await dbAll(
     'SELECT * FROM tenant_candidatos WHERE tenant_id = $1 ORDER BY ordem ASC',
     [req.tenantId]
   ));
 });
 
-app.post('/api/admin/config/candidatos', auth, withTenant, allow('dono'), upload.single('foto'), async (req, res) => {
+app.post('/api/admin/config/candidatos', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, upload.single('foto'), async (req, res) => {
   try {
     const { chave, nome, cor_fundo, cor_texto, cor_mapa, tem_votos_2022, ordem, nome_urna_bq, ano_eleicao_bq, cargo_bq, meta_geral } = req.body;
     if (!chave || !nome) return res.status(400).json({ error: 'chave e nome são obrigatórios' });
@@ -2855,7 +3086,7 @@ app.post('/api/admin/config/candidatos', auth, withTenant, allow('dono'), upload
   }
 });
 
-app.delete('/api/admin/config/candidatos/:chave', auth, withTenant, allow('dono'), async (req, res) => {
+app.delete('/api/admin/config/candidatos/:chave', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   await pool.query(
     'DELETE FROM tenant_candidatos WHERE tenant_id = $1 AND chave = $2',
     [req.tenantId, req.params.chave]
@@ -2866,14 +3097,14 @@ app.delete('/api/admin/config/candidatos/:chave', auth, withTenant, allow('dono'
 
 // ── Mapas ────────────────────────────────────────────────────────────────────
 
-app.get('/api/admin/config/mapas', auth, withTenant, allow('dono'), async (req, res) => {
+app.get('/api/admin/config/mapas', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   res.json(await dbAll(
     'SELECT *, COALESCE(visivel, true) AS visivel FROM tenant_mapas WHERE tenant_id = $1',
     [req.tenantId]
   ));
 });
 
-app.post('/api/admin/config/mapas', auth, withTenant, allow('dono'), async (req, res) => {
+app.post('/api/admin/config/mapas', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   const { mapa_id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes } = req.body;
   if (!mapa_id || !nome || !nivel_usuario) return res.status(400).json({ error: 'mapa_id, nome e nivel_usuario são obrigatórios' });
   await pool.query(
@@ -2888,7 +3119,7 @@ app.post('/api/admin/config/mapas', auth, withTenant, allow('dono'), async (req,
 });
 
 // PATCH — liga/desliga visibilidade de um mapa no home
-app.patch('/api/admin/config/mapas/:mapa_id/visivel', auth, withTenant, allow('dono'), async (req, res) => {
+app.patch('/api/admin/config/mapas/:mapa_id/visivel', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   const { visivel } = req.body;
   if (typeof visivel !== 'boolean') return res.status(400).json({ error: 'visivel deve ser boolean' });
   await pool.query(
@@ -2901,7 +3132,7 @@ app.patch('/api/admin/config/mapas/:mapa_id/visivel', auth, withTenant, allow('d
   res.json({ ok: true, visivel });
 });
 
-app.delete('/api/admin/config/mapas/:mapa_id', auth, withTenant, allow('dono'), async (req, res) => {
+app.delete('/api/admin/config/mapas/:mapa_id', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   await pool.query(
     'DELETE FROM tenant_mapas WHERE tenant_id = $1 AND mapa_id = $2',
     [req.tenantId, req.params.mapa_id]
@@ -2915,7 +3146,7 @@ app.delete('/api/admin/config/mapas/:mapa_id', auth, withTenant, allow('dono'), 
 // GET — retorna configuração de visibilidade dos cards do home por nível
 // Qualquer usuário autenticado pode ler (para home.html filtrar corretamente)
 // Apenas dono pode modificar (PUT abaixo)
-app.get('/api/admin/config/home-cards', auth, withTenant, async (req, res) => {
+app.get('/api/admin/config/home-cards', auth, withTenant, comTenantAlvo, async (req, res) => {
   try {
     const row = await dbGet('SELECT home_cards_config FROM tenant_config WHERE tenant_id = $1', [req.tenantId]);
     res.json(row?.home_cards_config ?? {});
@@ -2925,7 +3156,7 @@ app.get('/api/admin/config/home-cards', auth, withTenant, async (req, res) => {
 });
 
 // PUT — salva configuração de visibilidade dos cards do home
-app.put('/api/admin/config/home-cards', auth, withTenant, allow('dono'), async (req, res) => {
+app.put('/api/admin/config/home-cards', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   try {
     const cardsConfig = req.body;
     if (typeof cardsConfig !== 'object' || Array.isArray(cardsConfig)) {
@@ -2947,14 +3178,14 @@ app.put('/api/admin/config/home-cards', auth, withTenant, allow('dono'), async (
 
 // ── Regiões ──────────────────────────────────────────────────────────────────
 
-app.get('/api/admin/config/regioes', auth, withTenant, allow('dono'), async (req, res) => {
+app.get('/api/admin/config/regioes', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   res.json(await dbAll(
     'SELECT * FROM tenant_regioes WHERE tenant_id = $1 ORDER BY ordem ASC',
     [req.tenantId]
   ));
 });
 
-app.post('/api/admin/config/regioes', auth, withTenant, allow('dono'), async (req, res) => {
+app.post('/api/admin/config/regioes', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   const { chave, label, cidades, lideres, ordem } = req.body;
   if (!chave || !label) return res.status(400).json({ error: 'chave e label são obrigatórios' });
 
@@ -2993,7 +3224,7 @@ app.post('/api/admin/config/regioes', auth, withTenant, allow('dono'), async (re
 
 // ── Sincroniza regiao em todas as tabelas a partir da config atual ────────────
 // Útil após uma migração de cidades entre regiões que ocorreu antes desta feature.
-app.post('/api/admin/config/regioes/sincronizar', auth, withTenant, allow('dono'), async (req, res) => {
+app.post('/api/admin/config/regioes/sincronizar', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   try {
     const regioes = await dbAll(
       'SELECT chave, cidades FROM tenant_regioes WHERE tenant_id = $1',
@@ -3029,7 +3260,7 @@ app.post('/api/admin/config/regioes/sincronizar', auth, withTenant, allow('dono'
   }
 });
 
-app.delete('/api/admin/config/regioes/:chave', auth, withTenant, allow('dono'), async (req, res) => {
+app.delete('/api/admin/config/regioes/:chave', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   await pool.query(
     'DELETE FROM tenant_regioes WHERE tenant_id = $1 AND chave = $2',
     [req.tenantId, req.params.chave]
@@ -3042,7 +3273,7 @@ app.delete('/api/admin/config/regioes/:chave', auth, withTenant, allow('dono'), 
 /* ================= AUTO-CADASTRO ================= */
 
 // POST /api/admin/cadastro-token  — gera token de convite (admin/dono)
-app.post('/api/admin/cadastro-token', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.post('/api/admin/cadastro-token', auth, withTenant, pode('cadastro_link.gerar'), async (req, res) => {
   try {
     await ensureCadastroTokensTable();
 
@@ -3334,7 +3565,7 @@ async function runBQ(sql, params) {
  * Busca candidatos por nome (parcial), com filtros opcionais de ano, cargo e UF.
  * Query params: nome, ano, cargo, uf, turno (padrão 1)
  */
-app.get('/api/eleicoes/candidatos', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/candidatos', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { nome = '', ano, cargo, uf } = req.query;
 
@@ -3399,7 +3630,7 @@ app.get('/api/eleicoes/candidatos', auth, withTenant, allowAll(), async (req, re
  * Retorna votos por município para um candidato específico.
  * Query params: sequencial (obrigatório), ano (obrigatório), uf (obrigatório), turno (padrão 1)
  */
-app.get('/api/eleicoes/resultados', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/resultados', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { sequencial, ano, uf, turno = '1' } = req.query;
     if (!sequencial || !ano || !uf) {
@@ -3487,7 +3718,7 @@ app.get('/api/eleicoes/resultados', auth, withTenant, allowAll(), async (req, re
  * Retorna votos por zona eleitoral para um candidato em um município.
  * Query params: sequencial (obrigatório), ano (obrigatório), uf (obrigatório), id_municipio (obrigatório), turno (padrão 1)
  */
-app.get('/api/eleicoes/zonas', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/zonas', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { sequencial, ano, uf, id_municipio, turno = '1' } = req.query;
     if (!sequencial || !ano || !uf || !id_municipio) {
@@ -3604,7 +3835,7 @@ async function tryTables(sqlTemplate, placeholder, tableNames, params) {
  * Estratégia 3 (último recurso): votos por zona (sempre funciona).
  * Query params: sequencial, ano, uf, id_municipio, turno (padrão 1)
  */
-app.get('/api/eleicoes/bairros', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/bairros', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { sequencial, ano, uf, id_municipio, turno = '1' } = req.query;
     if (!sequencial || !ano || !uf || !id_municipio) {
@@ -3839,7 +4070,7 @@ app.get('/api/eleicoes/bairros', auth, withTenant, allowAll(), async (req, res) 
 // Retorna locais de votação com votos do candidato, filtrado por bairro.
 // perfil_eleitorado_local_votacao tem: nome (local de votação), endereco, numero, bairro
 // JOIN: resultados_candidato_secao (zona,secao) → perfil (nome,endereco,bairro)
-app.get('/api/eleicoes/locais', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/locais', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { ano, uf, id_municipio, bairro, sequencial, turno = '1' } = req.query;
     if (!ano || !uf || !id_municipio || !sequencial) {
@@ -4048,7 +4279,7 @@ function encontrarCidadeLocal(obj, cidade) {
 // ── GET /api/eleicoes/historico ──────────────────────────────────────────────
 // Retorna evolução de votos do candidato por ano eleitoral no mesmo município.
 // JOIN com tabela candidatos para filtrar por nome_urna (resultados não tem essa coluna).
-app.get('/api/eleicoes/historico', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/historico', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { nome_urna, numero, cargo, uf, id_municipio, cidade } = req.query;
     if (!nome_urna || !uf || !id_municipio) {
@@ -4138,7 +4369,7 @@ app.get('/api/eleicoes/historico', auth, withTenant, allowAll(), async (req, res
 // ── GET /api/eleicoes/abstencao ──────────────────────────────────────────────
 // Retorna abstenção por zona para um município/ano/turno.
 // Coluna correta na tabela TSE: "aptos" (não eleitores_aptos). Abstencoes = aptos - comparecimento.
-app.get('/api/eleicoes/abstencao', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/abstencao', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { ano, turno = '1', uf, id_municipio, cidade } = req.query;
     if (!ano || !uf || !id_municipio) {
@@ -4231,7 +4462,7 @@ app.get('/api/eleicoes/abstencao', auth, withTenant, allowAll(), async (req, res
 // ── GET /api/eleicoes/perfil-eleitorado ──────────────────────────────────────
 // Retorna perfil demográfico do eleitorado (faixa etária + gênero) por município.
 // Agrega perfil_eleitorado_local_votacao (confirmado existente) ao nível municipal.
-app.get('/api/eleicoes/perfil-eleitorado', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/perfil-eleitorado', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { ano, uf, id_municipio, cidade } = req.query;
     if (!ano || !uf || !id_municipio) {
@@ -4331,7 +4562,7 @@ app.get('/api/eleicoes/perfil-eleitorado', auth, withTenant, allowAll(), async (
  * Lista municípios com votos_validos para um UF/ano (sem candidato específico).
  * Query params: uf (obrigatório), ano (obrigatório), turno (padrão 1)
  */
-app.get('/api/eleicoes/cidades', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/cidades', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { uf, ano, turno = '1', cargo } = req.query;
     if (!uf || !ano) return res.status(400).json({ ok: false, error: 'Parâmetros obrigatórios: uf, ano' });
@@ -4406,7 +4637,7 @@ app.get('/api/eleicoes/cidades', auth, withTenant, allowAll(), async (req, res) 
  * Ranking TSE-style: eleitos / suplentes / não-eleitos + tabela de partidos.
  * Query params: uf, ano, id_municipio (obrigatórios), cargo (opcional), turno (padrão 1)
  */
-app.get('/api/eleicoes/ranking-cidade', auth, withTenant, allowAll(), async (req, res) => {
+app.get('/api/eleicoes/ranking-cidade', auth, withTenant, pode('analise.ver'), async (req, res) => {
   try {
     const { uf, ano, id_municipio, cargo, turno = '1' } = req.query;
     if (!uf || !ano || !id_municipio) {
@@ -4709,7 +4940,7 @@ app.get('/api/agenda/eventos', auth, withTenant, allowAll(), async (req, res) =>
 });
 
 // ── POST /api/agenda/eventos ────────────────────────────────────────────
-app.post('/api/agenda/eventos', auth, withTenant, allowAll(), async (req, res) => {
+app.post('/api/agenda/eventos', auth, withTenant, pode('agenda.editar'), async (req, res) => {
   try {
     const t = req.tenantId;
     const {
@@ -4793,7 +5024,7 @@ app.post('/api/agenda/eventos', auth, withTenant, allowAll(), async (req, res) =
 });
 
 // ── PUT /api/agenda/eventos/:id ─────────────────────────────────────────
-app.put('/api/agenda/eventos/:id', auth, withTenant, allowAll(), async (req, res) => {
+app.put('/api/agenda/eventos/:id', auth, withTenant, pode('agenda.editar'), async (req, res) => {
   try {
     const t  = req.tenantId;
     const id = parseInt(req.params.id);
@@ -4849,7 +5080,7 @@ app.put('/api/agenda/eventos/:id', auth, withTenant, allowAll(), async (req, res
 });
 
 // ── DELETE /api/agenda/eventos/:id ─────────────────────────────────────
-app.delete('/api/agenda/eventos/:id', auth, withTenant, allow('dono', 'admin', 'lider_regiao'), async (req, res) => {
+app.delete('/api/agenda/eventos/:id', auth, withTenant, pode('agenda.excluir'), async (req, res) => {
   try {
     const t  = req.tenantId;
     const id = parseInt(req.params.id);
@@ -4908,7 +5139,7 @@ app.get('/api/agenda/sugestoes', auth, withTenant, allowAll(), async (req, res) 
 
 // ── PATCH /api/agenda/sugestoes/:id ────────────────────────────────────
 // Aceitar (aceita=true) ou ignorar (aceita=false) uma sugestão
-app.patch('/api/agenda/sugestoes/:id', auth, withTenant, allowAll(), async (req, res) => {
+app.patch('/api/agenda/sugestoes/:id', auth, withTenant, pode('agenda.editar'), async (req, res) => {
   try {
     const t      = req.tenantId;
     const id     = parseInt(req.params.id);
@@ -4928,7 +5159,7 @@ app.patch('/api/agenda/sugestoes/:id', auth, withTenant, allowAll(), async (req,
 
 // ── GET /api/agenda/insights ────────────────────────────────────────────
 // Painel de inteligência: KPIs de atividade, regiões quentes/frias, etc.
-app.get('/api/agenda/insights', auth, withTenant, allow('dono', 'admin', 'lider_regiao'), async (req, res) => {
+app.get('/api/agenda/insights', auth, withTenant, pode('agenda.insights'), async (req, res) => {
   try {
     const t  = req.tenantId;
     const rf = regiaoFilter(req);
@@ -5057,7 +5288,7 @@ const GROQ_MODELS = [
   'llama-3.3-70b-versatile',    // 6k TPM free — fallback para respostas mais elaboradas
 ];
 
-app.post('/api/ia/chat', auth, withTenant, async (req, res) => {
+app.post('/api/ia/chat', auth, withTenant, pode('ia.usar'), async (req, res) => {
   const GROQ_KEY = process.env.GROQ_API_KEY;
   if (!GROQ_KEY) return res.status(503).json({ error: 'IA não configurada no servidor. Adicione GROQ_API_KEY nas variáveis de ambiente.' });
 
@@ -5766,7 +5997,7 @@ app.get('/api/organograma', auth, withTenant, allowAll(), async (req, res) => {
 });
 
 // PUT /api/organograma — salva dados do organograma (dono e admin)
-app.put('/api/organograma', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.put('/api/organograma', auth, withTenant, pode('organograma.editar'), async (req, res) => {
   try {
     const { dados, cardSize } = req.body;
     if (!dados || typeof dados !== 'object') {
@@ -5790,7 +6021,7 @@ app.put('/api/organograma', auth, withTenant, allow('dono', 'admin'), async (req
 });
 
 // POST /api/organograma/foto — faz upload de uma foto, retorna URL pública
-app.post('/api/organograma/foto', auth, withTenant, allow('dono', 'admin'), upload.single('foto'), async (req, res) => {
+app.post('/api/organograma/foto', auth, withTenant, pode('organograma.editar'), upload.single('foto'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado' });
 
@@ -5931,7 +6162,7 @@ app.get('/api/notificacoes/lembretes', auth, withTenant, async (req, res) => {
 });
 
 // POST /api/notificacoes/lembretes — cria aviso e dispara push (dono/admin)
-app.post('/api/notificacoes/lembretes', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.post('/api/notificacoes/lembretes', auth, withTenant, pode('avisos.enviar'), async (req, res) => {
   const step = { atual: 'inicio' };
   try {
     const { titulo, mensagem, regiao, nivel } = req.body;
@@ -6009,7 +6240,7 @@ app.post('/api/notificacoes/lembretes', auth, withTenant, allow('dono', 'admin')
 });
 
 // GET /api/notificacoes/lembretes/historico — histórico de avisos enviados (dono/admin)
-app.get('/api/notificacoes/lembretes/historico', auth, withTenant, allow('dono', 'admin'), async (req, res) => {
+app.get('/api/notificacoes/lembretes/historico', auth, withTenant, pode('avisos.enviar'), async (req, res) => {
   try {
     const rows = await dbAll(`
       SELECT l.id, l.titulo, l.mensagem, l.regiao, l.nivel, l.criado_em,
@@ -6043,11 +6274,381 @@ app.patch('/api/notificacoes/lembretes/:id/lido', auth, withTenant, async (req, 
   }
 });
 
+/* ================= CAMPANHA (tipo, cidade, cargo, módulos) ================= */
+app.get('/api/admin/config/campanha', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
+  try {
+    const cfg = await getConfigTenant(req.tenantId);
+    res.json({
+      tenant_id: req.tenantId, tipo: cfg.tipo, cidade: cfg.cidade, cargo: cfg.cargo,
+      modulos: cfg.modulos, nome_sistema: cfg.nome_sistema,
+      mapas: cfg.mapas.map(m => m.id),
+      cidades_com_mapa: config.mapas.map(m => ({ id: m.id, nome: m.nome })),
+    });
+  } catch (err) {
+    console.error('[GET /api/admin/config/campanha]', err);
+    res.status(500).json({ error: 'Erro ao carregar campanha' });
+  }
+});
+
+// body: { tipo, cidade, cargo, modulos }  (campos ausentes não mudam)
+// Campanha municipal numa cidade que tem mapa pronto (ex.: Angra) ganha o mapa automaticamente.
+app.put('/api/admin/config/campanha', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
+  try {
+    const b = req.body || {};
+    if (b.tipo !== undefined && !['estadual', 'municipal'].includes(b.tipo)) return res.status(400).json({ error: 'tipo inválido' });
+    if (b.modulos !== undefined && !_validarModulos(b.modulos)) return res.status(400).json({ error: 'modulos inválido' });
+    const atual = await getConfigTenant(req.tenantId);
+    const tipoFinal   = b.tipo   !== undefined ? b.tipo : atual.tipo;
+    const cidadeFinal = b.cidade !== undefined ? (String(b.cidade || '').trim() || null) : atual.cidade;
+    if (tipoFinal === 'municipal' && !cidadeFinal) return res.status(400).json({ error: 'Campanha municipal precisa da cidade' });
+
+    const campos = [], valores = [];
+    const set = (col, val) => { valores.push(val); campos.push(`${col} = $${valores.length}`); };
+    if (b.tipo    !== undefined) set('tipo', b.tipo);
+    if (b.cidade  !== undefined) set('cidade', cidadeFinal);
+    if (b.cargo   !== undefined) set('cargo', String(b.cargo || '').trim() || null);
+    if (b.modulos !== undefined) set('modulos', b.modulos === null ? null : JSON.stringify(b.modulos));
+    if (!campos.length) return res.status(400).json({ error: 'Nenhum campo para atualizar' });
+    valores.push(String(req.tenantId));
+    await pool.query(`UPDATE tenant_config SET ${campos.join(', ')} WHERE tenant_id = $${valores.length}`, valores);
+
+    let mapaAdicionado = null;
+    if (tipoFinal === 'municipal' && cidadeFinal) {
+      const base = config.mapas.find(m => _normNome(m.nome) === _normNome(cidadeFinal));
+      if (base) {
+        const r = await pool.query(
+          `INSERT INTO tenant_mapas (tenant_id, mapa_id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes, visivel)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, true) ON CONFLICT (tenant_id, mapa_id) DO NOTHING`,
+          [String(req.tenantId), base.id, base.nome, base.nivel_usuario, base.badge_fundo || '#f0fdf4',
+           base.badge_texto || '#14532d', JSON.stringify(base.subregioes || [])]);
+        if (r.rowCount) mapaAdicionado = base.id;
+      }
+    }
+    _invalidarCacheTenant(req.tenantId);
+    res.json({ ok: true, mapa_adicionado: mapaAdicionado });
+  } catch (err) {
+    console.error('[PUT /api/admin/config/campanha]', err);
+    res.status(500).json({ error: 'Erro ao salvar campanha' });
+  }
+});
+
+/* ================= PERMISSÕES — ROTAS ================= */
+
+// Catálogo de ações + níveis da campanha (para montar a tela de permissões)
+app.get('/api/permissoes/catalogo', auth, withTenant, comTenantAlvo, async (req, res) => {
+  res.json({
+    catalogo: PERMISSOES_CATALOGO.map(({ id, grupo, nome }) => ({ id, grupo, nome })),
+    niveis:   await getNiveisTenant(req.tenantId),
+    fixas_dono: [...PERMISSOES_FIXAS_DONO],
+  });
+});
+
+// Permissões efetivas do usuário logado (o frontend usa para esconder botões)
+app.get('/api/me/permissoes', auth, withTenant, async (req, res) => {
+  try {
+    res.json(await permissoesEfetivas(req.user, req.tenantId));
+  } catch (err) {
+    console.error('[GET /api/me/permissoes]', err);
+    res.status(500).json({ error: 'Erro ao carregar permissões' });
+  }
+});
+
+// Matriz nível × ação da campanha (superadmin pode passar ?tenant_id=)
+app.get('/api/admin/permissoes', auth, withTenant, pode('config.gerenciar'), async (req, res) => {
+  try {
+    const tenantAlvo = await resolveTenantAlvo(req, res);
+    if (tenantAlvo === null) return;
+    const cfg    = await getConfigTenant(tenantAlvo);
+    const niveis = await getNiveisTenant(tenantAlvo);
+    const efetiva = {};
+    for (const n of niveis) {
+      efetiva[n] = {};
+      for (const p of PERMISSOES_CATALOGO) efetiva[n][p.id] = _decidir(p.id, n, cfg.permissoes, null);
+    }
+    res.json({
+      catalogo: PERMISSOES_CATALOGO.map(({ id, grupo, nome }) => ({ id, grupo, nome })),
+      niveis, efetiva,
+      personalizado: cfg.permissoes || {},
+      fixas_dono: [...PERMISSOES_FIXAS_DONO],
+    });
+  } catch (err) {
+    console.error('[GET /api/admin/permissoes]', err);
+    res.status(500).json({ error: 'Erro ao carregar permissões' });
+  }
+});
+
+// Salva a matriz. body: { permissoes: { nivel: { acao: true|false } } }
+// Só grava o que difere do padrão do sistema; { permissoes: null } volta tudo ao padrão.
+app.put('/api/admin/permissoes', auth, withTenant, pode('config.gerenciar'), async (req, res) => {
+  try {
+    const tenantAlvo = await resolveTenantAlvo(req, res);
+    if (tenantAlvo === null) return;
+    const entrada = req.body?.permissoes;
+    let salvar = null;
+    if (entrada !== null) {
+      if (typeof entrada !== 'object' || Array.isArray(entrada)) return res.status(400).json({ error: 'permissoes inválido' });
+      const niveis = await getNiveisTenant(tenantAlvo);
+      salvar = {};
+      for (const [nivel, mapa] of Object.entries(entrada)) {
+        if (!niveis.includes(nivel)) return res.status(400).json({ error: `Nível desconhecido: ${nivel}` });
+        if (!_validarMapaPermissoes(mapa)) return res.status(400).json({ error: `Permissões inválidas para ${nivel}` });
+        for (const [acao, valor] of Object.entries(mapa || {})) {
+          if (nivel === 'dono' && PERMISSOES_FIXAS_DONO.has(acao)) continue;   // nunca tira do dono
+          if (valor === permissaoPadrao(acao, nivel)) continue;                 // igual ao padrão: não grava
+          (salvar[nivel] ||= {})[acao] = valor;
+        }
+      }
+      if (!Object.keys(salvar).length) salvar = null;
+    }
+    await pool.query('UPDATE tenant_config SET permissoes = $1 WHERE tenant_id = $2',
+      [salvar === null ? null : JSON.stringify(salvar), String(tenantAlvo)]);
+    _invalidarCacheTenant(tenantAlvo);
+    res.json({ ok: true, personalizado: salvar || {} });
+  } catch (err) {
+    console.error('[PUT /api/admin/permissoes]', err);
+    res.status(500).json({ error: 'Erro ao salvar permissões' });
+  }
+});
+
+/* ================= ADMIN DE TENANTS (SUPERADMIN) ================= */
+// Gerencia campanhas (tenants) a partir do tenant principal.
+// Nada aqui altera dados de tenants existentes além do próprio tenant_config.
+
+const TIPOS_TENANT = ['estadual', 'municipal'];
+
+function _slugChave(txt) {
+  return String(txt || '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+    .slice(0, 40) || 'candidato';
+}
+function _normNome(txt) {
+  return String(txt || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
+}
+function _validarModulos(modulos) {
+  if (modulos === null) return true;
+  return Array.isArray(modulos) && modulos.length <= 50 &&
+         modulos.every(m => typeof m === 'string' && /^[a-z0-9_-]{1,40}$/.test(m));
+}
+function _invalidarCacheTenant(id) {
+  // O cache é chaveado pelo valor do JWT (número) ou pela query (texto)
+  invalidateTenantCache(Number(id));
+  invalidateTenantCache(String(id));
+}
+
+// GET /api/admin/tenants — lista todas as campanhas
+app.get('/api/admin/tenants', auth, requireSuperadmin, async (req, res) => {
+  try {
+    const rows = await dbAll(`
+      SELECT c.tenant_id,
+             t.nome,
+             c.nome_sistema,
+             COALESCE(c.tipo, 'estadual') AS tipo,
+             c.cidade,
+             c.cargo,
+             c.modulos,
+             (SELECT COUNT(*)::int FROM usuarios u   WHERE u.tenant_id::text = c.tenant_id) AS total_usuarios,
+             (SELECT COUNT(*)::int FROM liderancas l WHERE l.tenant_id::text = c.tenant_id) AS total_liderancas
+        FROM tenant_config c
+        LEFT JOIN tenants t ON t.id::text = c.tenant_id
+       ORDER BY CASE WHEN c.tenant_id ~ '^[0-9]+$' THEN c.tenant_id::int END NULLS LAST, c.tenant_id
+    `);
+    res.json(rows.map(r => ({ ...r, eh_atual: String(r.tenant_id) === String(req.tenantId) })));
+  } catch (err) {
+    console.error('[GET /api/admin/tenants]', err);
+    res.status(500).json({ error: 'Erro ao listar tenants' });
+  }
+});
+
+// POST /api/admin/tenants — cria uma campanha nova (ex.: municipal de Angra)
+// body: { nome, tipo, cidade, cargo, nome_sistema, cores:{primaria,secundaria},
+//         candidato:{ nome, cor_fundo, cor_texto, cor_mapa }, mapa_id,
+//         modulos:[...]|null, admin:{ usuario, senha, nome } }
+app.post('/api/admin/tenants', auth, requireSuperadmin, async (req, res) => {
+  const b = req.body || {};
+  const tipo  = b.tipo || 'municipal';
+  const nome  = String(b.nome || '').trim();
+  const cidade = b.cidade ? String(b.cidade).trim() : null;
+  const cargo  = b.cargo  ? String(b.cargo).trim()  : (tipo === 'municipal' ? 'vereador' : null);
+  const modulos = b.modulos === undefined ? null : b.modulos;
+  const admin = b.admin || {};
+  const adminUsuario = String(admin.usuario || '').trim().toLowerCase();
+
+  if (!nome) return res.status(400).json({ error: 'Informe o nome da campanha' });
+  if (!TIPOS_TENANT.includes(tipo)) return res.status(400).json({ error: 'tipo deve ser estadual ou municipal' });
+  if (tipo === 'municipal' && !cidade) return res.status(400).json({ error: 'Campanha municipal precisa da cidade' });
+  if (!_validarModulos(modulos)) return res.status(400).json({ error: 'modulos inválido' });
+  if (!adminUsuario || !admin.senha) return res.status(400).json({ error: 'Informe usuário e senha do dono da campanha' });
+  if (String(admin.senha).length < 6) return res.status(400).json({ error: 'A senha precisa ter ao menos 6 caracteres' });
+
+  // Mapa: explícito (mapa_id) ou deduzido pela cidade (ex.: "Angra dos Reis" → angra)
+  let mapaBase = null;
+  if (b.mapa_id) {
+    mapaBase = config.mapas.find(m => m.id === b.mapa_id);
+    if (!mapaBase) return res.status(400).json({ error: `Mapa '${b.mapa_id}' não existe` });
+  } else if (cidade) {
+    mapaBase = config.mapas.find(m => _normNome(m.nome) === _normNome(cidade)) || null;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Serializa criações simultâneas
+    await client.query('SELECT pg_advisory_xact_lock(724001)');
+
+    // Próximo id livre considerando TODAS as tabelas que já usam tenant_id,
+    // para nunca colidir com dados de campanhas existentes.
+    const { rows: [{ prox }] } = await client.query(`
+      SELECT GREATEST(
+        COALESCE((SELECT MAX(id)        FROM tenants), 0),
+        COALESCE((SELECT MAX(tenant_id) FROM usuarios), 0),
+        COALESCE((SELECT MAX(tenant_id) FROM liderancas), 0),
+        COALESCE((SELECT MAX(tenant_id) FROM expectativa_cidade), 0),
+        COALESCE((SELECT MAX(tenant_id::int) FROM tenant_config WHERE tenant_id ~ '^[0-9]+$'), 0)
+      ) + 1 AS prox`);
+    const novoId = Number(prox);
+    const novoIdTxt = String(novoId);
+
+    await client.query('INSERT INTO tenants (id, nome, candidato) VALUES ($1, $2, $3)',
+      [novoId, nome, b.candidato?.nome || null]);
+    await client.query(`SELECT setval(pg_get_serial_sequence('tenants','id'), (SELECT MAX(id) FROM tenants))`);
+
+    const cores = (b.cores && typeof b.cores === 'object') ? b.cores : config.cores;
+    await client.query(
+      `INSERT INTO tenant_config (tenant_id, nome_sistema, cores, tipo, cidade, cargo, modulos)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [novoIdTxt, b.nome_sistema || nome, JSON.stringify(cores), tipo, cidade, cargo,
+       modulos === null ? null : JSON.stringify(modulos)]
+    );
+
+    if (b.candidato?.nome) {
+      const c = b.candidato;
+      await client.query(
+        `INSERT INTO tenant_candidatos (tenant_id, chave, nome, cor_fundo, cor_texto, cor_mapa, tem_votos_2022, ordem)
+         VALUES ($1, $2, $3, $4, $5, $6, false, 0)`,
+        [novoIdTxt, _slugChave(c.chave || c.nome), c.nome,
+         c.cor_fundo || '#e0e7ff', c.cor_texto || '#3730a3', c.cor_mapa || c.cor_fundo || '#6366f1']
+      );
+    }
+
+    if (mapaBase) {
+      await client.query(
+        `INSERT INTO tenant_mapas (tenant_id, mapa_id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes, visivel)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, true)`,
+        [novoIdTxt, mapaBase.id, mapaBase.nome, mapaBase.nivel_usuario,
+         mapaBase.badge_fundo || '#f0fdf4', mapaBase.badge_texto || '#14532d',
+         JSON.stringify(mapaBase.subregioes || [])]
+      );
+    }
+
+    if (await loginJaExiste(adminUsuario, client)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: `O login '${adminUsuario}' já está em uso em outra campanha` });
+    }
+    const hash = await bcrypt.hash(String(admin.senha), 10);
+    await client.query(
+      'INSERT INTO usuarios (usuario, senha_hash, nome, nivel, tenant_id) VALUES ($1, $2, $3, $4, $5)',
+      [adminUsuario, hash, admin.nome || adminUsuario, 'dono', novoId]
+    );
+
+    await client.query('COMMIT');
+    _invalidarCacheTenant(novoId);
+    res.status(201).json({ ok: true, tenant_id: novoId, mapa: mapaBase?.id || null });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[POST /api/admin/tenants]', err);
+    res.status(500).json({ error: 'Erro ao criar tenant: ' + err.message });
+  } finally {
+    client.release();
+  }
+});
+
+// GET /api/admin/logins-duplicados — logins antigos repetidos entre tenants
+app.get('/api/admin/logins-duplicados', auth, requireSuperadmin, async (req, res) => {
+  try {
+    const rows = await dbAll(`
+      SELECT LOWER(usuario) AS usuario,
+             ARRAY_AGG(tenant_id ORDER BY tenant_id) AS tenants
+        FROM usuarios
+       GROUP BY LOWER(usuario)
+      HAVING COUNT(DISTINCT tenant_id) > 1
+       ORDER BY 1`);
+    res.json(rows);
+  } catch (err) {
+    console.error('[GET /api/admin/logins-duplicados]', err);
+    res.status(500).json({ error: 'Erro ao listar duplicados' });
+  }
+});
+
+// PUT /api/admin/tenants/:id — altera tipo, cidade, cargo, nome e módulos de uma campanha
+app.put('/api/admin/tenants/:id', auth, requireSuperadmin, async (req, res) => {
+  try {
+    const id = String(req.params.id);
+    const b = req.body || {};
+    const existe = await dbGet('SELECT tenant_id FROM tenant_config WHERE tenant_id = $1', [id]);
+    if (!existe) return res.status(404).json({ error: 'Tenant não encontrado' });
+
+    if (b.tipo !== undefined && !TIPOS_TENANT.includes(b.tipo)) return res.status(400).json({ error: 'tipo inválido' });
+    if (b.modulos !== undefined && !_validarModulos(b.modulos)) return res.status(400).json({ error: 'modulos inválido' });
+
+    const campos = [], valores = [];
+    const set = (col, val) => { valores.push(val); campos.push(`${col} = $${valores.length}`); };
+    if (b.tipo         !== undefined) set('tipo', b.tipo);
+    if (b.cidade       !== undefined) set('cidade', b.cidade || null);
+    if (b.cargo        !== undefined) set('cargo', b.cargo || null);
+    if (b.nome_sistema !== undefined) set('nome_sistema', b.nome_sistema);
+    if (b.modulos      !== undefined) set('modulos', b.modulos === null ? null : JSON.stringify(b.modulos));
+    if (!campos.length && b.nome === undefined) return res.status(400).json({ error: 'Nenhum campo para atualizar' });
+
+    if (campos.length) {
+      valores.push(id);
+      await pool.query(`UPDATE tenant_config SET ${campos.join(', ')} WHERE tenant_id = $${valores.length}`, valores);
+    }
+    if (b.nome !== undefined && /^[0-9]+$/.test(id)) {
+      await pool.query('UPDATE tenants SET nome = $1 WHERE id = $2', [b.nome, Number(id)]);
+    }
+    _invalidarCacheTenant(id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[PUT /api/admin/tenants/:id]', err);
+    res.status(500).json({ error: 'Erro ao atualizar tenant' });
+  }
+});
+
 // ═══════════════════════════════════════════════════════════════════
 
 server.listen(PORT, async () => {
   console.log("Backend rodando em http://localhost:" + PORT);
   // Migrations automáticas — seguras de rodar múltiplas vezes (IF NOT EXISTS)
+
+  // ── MULTI-TENANT MUNICIPAL (fase 1) ───────────────────────────────────────
+  try {
+    await pool.query(`ALTER TABLE usuarios      ADD COLUMN IF NOT EXISTS superadmin BOOLEAN NOT NULL DEFAULT FALSE`);
+    await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS tipo    TEXT NOT NULL DEFAULT 'estadual'`);
+    await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS cidade  TEXT`);
+    await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS cargo   TEXT`);
+    await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS modulos JSONB`);
+    await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS permissoes JSONB`);
+    await pool.query(`ALTER TABLE usuarios      ADD COLUMN IF NOT EXISTS permissoes_extra JSONB`);
+    console.log('[migration] multi-tenant municipal OK');
+  } catch (e) {
+    console.warn('[migration] multi-tenant municipal:', e.message);
+  }
+
+  // Concede superadmin a partir do env (só concede, nunca revoga).
+  // SUPERADMIN_USUARIOS="kalebe,outro"  SUPERADMIN_TENANT=1 (padrão 1)
+  if (process.env.SUPERADMIN_USUARIOS) {
+    try {
+      const logins = process.env.SUPERADMIN_USUARIOS.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      const r = await pool.query(
+        'UPDATE usuarios SET superadmin = TRUE WHERE LOWER(usuario) = ANY($1) AND tenant_id = $2 AND superadmin = FALSE',
+        [logins, Number(process.env.SUPERADMIN_TENANT || 1)]
+      );
+      console.log(`[migration] superadmin concedido a ${r.rowCount} usuário(s)`);
+    } catch (e) {
+      console.warn('[migration] superadmin env:', e.message);
+    }
+  }
 
   // Tabela de auditoria (pode não existir em instâncias antigas)
   try {

@@ -535,6 +535,8 @@ body.view-only .size-control { display:none !important; }
   .size-control { display:none !important; }
 }
 </style>
+<!-- Módulos da campanha: bloqueia a página se estiver desligada -->
+<script src="modulos.js" data-modulo="organograma"></script>
 </head>
 <body>
 
@@ -705,7 +707,8 @@ let podeEditar = false;
 async function init() {
   const nivel = window.USUARIO_NIVEL || 'visualizador';
   sistema.tenant_id = window.TENANT_ID || 'default';
-  podeEditar = nivel === 'dono' || nivel === 'admin';
+  if (window.Permissoes) await Permissoes.carregar();
+  podeEditar = window.Permissoes ? Permissoes.pode('organograma.editar') : (nivel === 'dono' || nivel === 'admin');
 
   const badge = document.getElementById('role-badge');
   if (nivel === 'dono')        { badge.textContent = 'Dono';  badge.className = 'badge-role badge-dono'; }

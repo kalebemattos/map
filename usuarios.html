@@ -349,6 +349,22 @@ input::placeholder { color: var(--slate-400); font-weight: 400; }
     </div>
   </div>
 
+  <!-- CAMPANHA (só superadmin): estadual ou municipal, sem misturar dados -->
+  <div class="card anim" id="campanha-card" style="display:none;animation-delay:0.02s">
+    <div class="card-header">
+      <div class="card-title">Campanha</div>
+      <button class="btn btn-outline" onclick="abrirNovaCampanha()" style="padding:8px 14px;font-size:13px;">+ Nova campanha</button>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+      <div style="display:inline-flex;border:1.5px solid var(--slate-200,#e2e8f0);border-radius:10px;overflow:hidden;">
+        <button type="button" class="modo-btn" data-modo="estadual" onclick="trocarModo('estadual')" style="padding:8px 16px;border:0;cursor:pointer;font-weight:600;font-size:13px;">Estadual</button>
+        <button type="button" class="modo-btn" data-modo="municipal" onclick="trocarModo('municipal')" style="padding:8px 16px;border:0;cursor:pointer;font-weight:600;font-size:13px;">Municipal</button>
+      </div>
+      <select id="campanha-select" onchange="trocarCampanha(this.value)" style="flex:1;min-width:240px;"></select>
+    </div>
+    <p id="campanha-info" style="font-size:12px;color:var(--slate-500,#64748b);margin-top:8px;"></p>
+  </div>
+
   <!-- CRIAR USUÁRIO -->
   <div class="card anim" style="animation-delay:0.05s">
     <div class="card-header">
@@ -440,6 +456,35 @@ input::placeholder { color: var(--slate-400); font-weight: 400; }
 
 </div>
 
+<!-- MODAL NOVA CAMPANHA -->
+<div class="modal-overlay" id="modal-campanha" onclick="if(event.target===this)fecharNovaCampanha()">
+  <div class="modal-card">
+    <button class="modal-close" onclick="fecharNovaCampanha()">×</button>
+    <div class="modal-title">Nova campanha municipal</div>
+    <div class="modal-form">
+      <div class="form-group"><label>Nome da campanha</label><input id="nc-nome" placeholder="Ex: Léo Marmoraria 2028"></div>
+      <div class="form-group"><label>Cidade</label><input id="nc-cidade" list="nc-cidades" placeholder="Ex: Angra dos Reis">
+        <datalist id="nc-cidades"><option value="Angra dos Reis"><option value="Piraí"><option value="Rio de Janeiro"></datalist></div>
+      <div class="form-group"><label>Cargo</label><input id="nc-cargo" value="vereador" list="nc-cargos">
+        <datalist id="nc-cargos"><option value="vereador"><option value="prefeito"></datalist></div>
+      <div class="form-group"><label>Nome do candidato</label><input id="nc-candidato" placeholder="Ex: Léo Marmoraria"></div>
+      <div class="form-group" style="display:flex;gap:16px;">
+        <div><label>Cor primária</label><input type="color" id="nc-cor1" value="#f97316"></div>
+        <div><label>Cor secundária</label><input type="color" id="nc-cor2" value="#1e3a8a"></div>
+      </div>
+      <div class="form-group"><label>Dono da campanha — nome</label><input id="nc-dono-nome" placeholder="Ex: Léo"></div>
+      <div class="form-group"><label>Dono — login</label><input id="nc-dono-login" placeholder="Ex: leo" autocomplete="off"></div>
+      <div class="form-group"><label>Dono — senha</label><input id="nc-dono-senha" type="password" placeholder="Mínimo 8 caracteres" autocomplete="new-password"></div>
+      <p style="font-size:12px;color:var(--slate-500,#64748b);">Os dados desta campanha ficam separados dos já existentes. Módulos, permissões, logo e cores podem ser ajustados depois em Configurações.</p>
+      <div class="feedback" id="feedback-campanha"></div>
+      <div class="modal-actions">
+        <button class="btn btn-outline" onclick="fecharNovaCampanha()">Cancelar</button>
+        <button class="btn btn-primary" id="btn-criar-campanha" onclick="criarCampanha()">Criar campanha</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL EDITAR -->
 <div class="modal-overlay" id="modal-editar" onclick="if(event.target===this)fecharModal()">
   <div class="modal-card">
@@ -503,6 +548,10 @@ input::placeholder { color: var(--slate-400); font-weight: 400; }
             onchange="previewFoto(this,'edit-foto-preview')">
         </div>
       </div>
+      <div class="form-group" id="edit-perm-box">
+        <label>Permissões individuais <span style="font-weight:400;text-transform:none;letter-spacing:0;font-size:10px;">(exceções — sobrepõem o nível)</span></label>
+        <div id="edit-perm-lista" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto;border:1px solid var(--slate-200,#e2e8f0);border-radius:10px;padding:10px;"></div>
+      </div>
       <div class="feedback" id="feedback-editar"></div>
       <div class="modal-actions">
         <button class="btn btn-outline" onclick="fecharModal()">Cancelar</button>
@@ -513,6 +562,7 @@ input::placeholder { color: var(--slate-400); font-weight: 400; }
 </div>
 
 <script src="tenant.js"></script>
+<script src="modulos.js"></script>
 <script>
 const API_URL  = 'https://map-backend-j88s.onrender.com/api'
 const API_BASE = 'https://map-backend-j88s.onrender.com'
@@ -523,15 +573,17 @@ let configSistema = { candidatos: [], cores: {}, mapas: [] }
 async function carregarConfig() {
   try {
     const token = localStorage.getItem('token')
-    const tenantParam = (window.TENANT_ID && window.TENANT_ID !== 'default')
-      ? '?tenant=' + encodeURIComponent(window.TENANT_ID)
-      : ''
+    // Campanha escolhida pelo superadmin: carrega a config dela (níveis, mapas, sub-regiões)
+    const outra = TENANT_ALVO != null && String(TENANT_ALVO) !== String(MEU_TENANT)
+    const tenantParam = outra ? '?tenant=' + encodeURIComponent(TENANT_ALVO)
+      : (window.TENANT_ID && window.TENANT_ID !== 'default') ? '?tenant=' + encodeURIComponent(window.TENANT_ID) : ''
     const r = await fetch(API_URL + '/config' + tenantParam, {
       headers: token ? { Authorization: 'Bearer ' + token } : {}
     })
     if (!r.ok) return
     configSistema = await r.json()
     injetarMapas()
+    await carregarCatalogoPermissoes()
   } catch(e) { console.warn('Config não carregada:', e) }
 }
 
@@ -539,12 +591,19 @@ function injetarMapas() {
   const adminOpt = (sel) => [...sel.options].find(o => o.value === 'admin')
 
   // Injeta opções de nível nos dois selects
+  const municipal = configSistema.tipo === 'municipal'
   ;['u_nivel', 'edit-nivel'].forEach(id => {
     const sel = document.getElementById(id)
     if (!sel) return
+    sel.querySelectorAll('option[data-mapa]').forEach(o => o.remove())   // troca de campanha: refaz
+    ;[...sel.options].forEach(o => {
+      if (o.value === 'lider_regiao' || o.value === 'lider_capital') o.hidden = municipal
+    })
+    if (municipal && (sel.value === 'lider_regiao' || sel.value === 'lider_capital')) sel.value = 'visualizador'
     const ref = adminOpt(sel)
     configSistema.mapas.forEach(m => {
       const opt = document.createElement('option')
+      opt.dataset.mapa = '1'
       opt.value = m.nivel_usuario
       opt.textContent = 'Líder de ' + m.nome
       sel.insertBefore(opt, ref)
@@ -606,9 +665,11 @@ let meuNivel = null  // nivel do usuário logado — usado em todo o script
 ;(async function init() {
   const user  = JSON.parse(localStorage.getItem('user') || 'null')
   const token = localStorage.getItem('token')
-  if (!token || !user || (user.nivel !== 'dono' && user.nivel !== 'admin')) {
-    alert('Acesso restrito a Administradores e Donos do sistema.')
-    location.href = '../index.html'
+  if (token && window.Permissoes) await Permissoes.carregar()
+  const podeGerenciar = window.Permissoes ? Permissoes.pode('usuarios.gerenciar') : (user && (user.nivel === 'dono' || user.nivel === 'admin'))
+  if (!token || !user || !podeGerenciar) {
+    alert('Você não tem permissão para gerenciar usuários.')
+    location.href = './home.html'
     return
   }
   meuNivel = user.nivel
@@ -618,8 +679,8 @@ let meuNivel = null  // nivel do usuário logado — usado em todo o script
   document.getElementById('header-initials').textContent =
     nome.split(' ').map(p => p[0]).slice(0,2).join('').toUpperCase()
 
-  // Admin não pode criar ou promover usuários para "dono" — esconde a opção
-  if (meuNivel === 'admin') {
+  // Só o Dono cria ou promove usuários para "dono" — esconde a opção dos demais
+  if (meuNivel !== 'dono') {
     ;['u_nivel', 'edit-nivel'].forEach(id => {
       const sel = document.getElementById(id)
       if (!sel) return
@@ -627,14 +688,147 @@ let meuNivel = null  // nivel do usuário logado — usado em todo o script
     })
   }
 
+  await iniciarCampanhas()
   await carregarConfig()
   carregarUsuarios()
 })()
 
+// ── Campanha-alvo (superadmin gerencia usuários de qualquer campanha) ──
+let TENANT_ALVO  = null      // null = a campanha do próprio login
+let MEU_TENANT   = null
+let CAMPANHAS    = []
+let MODO         = 'estadual'
+function comAlvo(path) {
+  if (TENANT_ALVO == null || String(TENANT_ALVO) === String(MEU_TENANT)) return path
+  return path + (path.includes('?') ? '&' : '?') + 'tenant_id=' + encodeURIComponent(TENANT_ALVO)
+}
+async function iniciarCampanhas() {
+  MEU_TENANT = (window.getTenantDoToken && window.getTenantDoToken()) || null
+  try {
+    const r = await fetch(API_URL + '/admin/tenants', { headers: { Authorization: 'Bearer ' + localStorage.getItem('token') } })
+    if (!r.ok) return                                 // não é superadmin
+    CAMPANHAS = await r.json()
+  } catch { return }
+  document.getElementById('campanha-card').style.display = 'block'
+  const salvo = sessionStorage.getItem('paralax_tenant_alvo')
+  const atual = CAMPANHAS.find(c => String(c.tenant_id) === (salvo || String(MEU_TENANT))) || CAMPANHAS[0]
+  TENANT_ALVO = atual ? String(atual.tenant_id) : null
+  MODO = atual && atual.tipo === 'municipal' ? 'municipal' : 'estadual'
+  renderCampanhas()
+}
+function renderCampanhas() {
+  document.querySelectorAll('.modo-btn').forEach(b => {
+    const ativo = b.dataset.modo === MODO
+    b.style.background = ativo ? 'var(--blue-main,#1565c0)' : 'transparent'
+    b.style.color = ativo ? '#fff' : 'inherit'
+  })
+  const lista = CAMPANHAS.filter(c => (c.tipo || 'estadual') === MODO)
+  const sel = document.getElementById('campanha-select')
+  sel.innerHTML = lista.length
+    ? lista.map(c => `<option value="${c.tenant_id}">${c.nome || c.nome_sistema || 'Campanha ' + c.tenant_id}${c.cidade ? ' — ' + c.cidade : ''}${c.eh_atual ? ' (sua)' : ''}</option>`).join('')
+    : '<option value="">Nenhuma campanha ' + MODO + ' — crie uma em "+ Nova campanha"</option>'
+  if (lista.some(c => String(c.tenant_id) === String(TENANT_ALVO))) sel.value = String(TENANT_ALVO)
+  const c = CAMPANHAS.find(x => String(x.tenant_id) === String(TENANT_ALVO))
+  document.getElementById('campanha-info').textContent = c
+    ? `${c.total_usuarios} usuário(s) · ${c.total_liderancas} liderança(s)${c.cargo ? ' · ' + c.cargo : ''}`
+    : ''
+}
+function trocarModo(modo) {
+  MODO = modo
+  const primeira = CAMPANHAS.find(c => (c.tipo || 'estadual') === modo)
+  if (primeira) trocarCampanha(String(primeira.tenant_id))
+  else { renderCampanhas(); document.getElementById('lista-usuarios').innerHTML = '<div class="state-msg">Nenhuma campanha neste modo.</div>' }
+}
+async function trocarCampanha(id) {
+  if (!id) return
+  TENANT_ALVO = id
+  sessionStorage.setItem('paralax_tenant_alvo', id)
+  renderCampanhas()
+  await carregarConfig()
+  carregarUsuarios()
+}
+function abrirNovaCampanha() {
+  ;['nc-nome','nc-cidade','nc-candidato','nc-dono-nome','nc-dono-login','nc-dono-senha'].forEach(i => document.getElementById(i).value = '')
+  document.getElementById('nc-cargo').value = 'vereador'
+  document.getElementById('feedback-campanha').className = 'feedback'
+  document.getElementById('modal-campanha').classList.add('open')
+}
+function fecharNovaCampanha() { document.getElementById('modal-campanha').classList.remove('open') }
+async function criarCampanha() {
+  const v = id => document.getElementById(id).value.trim()
+  const login = v('nc-dono-login').toLowerCase(), senha = document.getElementById('nc-dono-senha').value
+  if (!v('nc-nome') || !v('nc-cidade')) return showFeedback('feedback-campanha', 'Informe o nome e a cidade da campanha.', 'error')
+  if (!/^[a-zA-Z0-9._-]+$/.test(login)) return showFeedback('feedback-campanha', 'Login do dono inválido (use letras, números, ponto, hífen).', 'error')
+  if (senha.length < 8) return showFeedback('feedback-campanha', 'A senha do dono precisa de ao menos 8 caracteres.', 'error')
+  const btn = document.getElementById('btn-criar-campanha'); btn.disabled = true; btn.textContent = 'Criando...'
+  try {
+    const r = await fetch(API_URL + '/admin/tenants', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + localStorage.getItem('token') },
+      body: JSON.stringify({
+        nome: v('nc-nome'), tipo: 'municipal', cidade: v('nc-cidade'), cargo: v('nc-cargo') || 'vereador',
+        nome_sistema: v('nc-nome'),
+        cores: { primaria: document.getElementById('nc-cor1').value, secundaria: document.getElementById('nc-cor2').value },
+        candidato: v('nc-candidato') ? { nome: v('nc-candidato'), cor_mapa: document.getElementById('nc-cor1').value } : undefined,
+        admin: { usuario: login, senha, nome: v('nc-dono-nome') || login },
+      }),
+    })
+    const d = await r.json()
+    if (!r.ok) throw new Error(d.error || 'Erro ao criar')
+    fecharNovaCampanha()
+    await iniciarCampanhasRecarregar(String(d.tenant_id))
+  } catch (e) { showFeedback('feedback-campanha', e.message, 'error') }
+  finally { btn.disabled = false; btn.textContent = 'Criar campanha' }
+}
+async function iniciarCampanhasRecarregar(selecionar) {
+  const r = await fetch(API_URL + '/admin/tenants', { headers: { Authorization: 'Bearer ' + localStorage.getItem('token') } })
+  if (r.ok) CAMPANHAS = await r.json()
+  const c = CAMPANHAS.find(x => String(x.tenant_id) === selecionar)
+  MODO = c && c.tipo === 'municipal' ? 'municipal' : 'estadual'
+  await trocarCampanha(selecionar)
+}
+
+// ── Exceções de permissão por usuário ──
+let PERM_CATALOGO = null
+async function carregarCatalogoPermissoes() {
+  try {
+    const r = await fetch(API_URL + comAlvo('/permissoes/catalogo'), { headers: { Authorization: 'Bearer ' + localStorage.getItem('token') } })
+    PERM_CATALOGO = r.ok ? await r.json() : null
+  } catch { PERM_CATALOGO = null }
+}
+function renderPermissoesUsuario(u) {
+  const box = document.getElementById('edit-perm-lista')
+  const cat = (PERM_CATALOGO && PERM_CATALOGO.catalogo) || []
+  if (!cat.length) { document.getElementById('edit-perm-box').style.display = 'none'; return }
+  document.getElementById('edit-perm-box').style.display = ''
+  const extra = u.permissoes_extra || {}
+  let grupo = null
+  box.innerHTML = cat.map(p => {
+    const g = p.grupo !== grupo ? (grupo = p.grupo, `<div style="font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--slate-500,#64748b);margin-top:6px;">${p.grupo}</div>`) : ''
+    const val = extra[p.id] === true ? 'sim' : extra[p.id] === false ? 'nao' : ''
+    return g + `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;">
+      <span>${p.nome}</span>
+      <select data-perm="${p.id}" style="width:auto;padding:4px 8px;font-size:12px;">
+        <option value="" ${val === '' ? 'selected' : ''}>Padrão do nível</option>
+        <option value="sim" ${val === 'sim' ? 'selected' : ''}>Permitir</option>
+        <option value="nao" ${val === 'nao' ? 'selected' : ''}>Bloquear</option>
+      </select></div>`
+  }).join('')
+}
+function lerPermissoesUsuario() {
+  const out = {}
+  document.querySelectorAll('#edit-perm-lista select[data-perm]').forEach(s => {
+    if (s.value === 'sim') out[s.dataset.perm] = true
+    else if (s.value === 'nao') out[s.dataset.perm] = false
+  })
+  return Object.keys(out).length ? out : null
+}
+
+
 async function apiFetch(endpoint, options = {}) {
   const token = localStorage.getItem('token')
   if (!token) { logout(); throw new Error('Sem token') }
-  const res = await fetch(API_URL + endpoint, {
+  const res = await fetch(API_URL + comAlvo(endpoint), {
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -654,7 +848,7 @@ async function apiFetch(endpoint, options = {}) {
 async function apiFetchForm(endpoint, formData) {
   const token = localStorage.getItem('token')
   if (!token) { logout(); throw new Error('Sem token') }
-  const res = await fetch(API_URL + endpoint, {
+  const res = await fetch(API_URL + comAlvo(endpoint), {
     method: 'PUT',
     headers: { Authorization: 'Bearer ' + token },
     body: formData
@@ -686,7 +880,7 @@ function logout() {
   location.href = '../index.html'
 }
 
-function voltarHome() { location.href = '../index.html' }
+function voltarHome() { location.href = './home.html' }
 
 // ── UI helpers ────────────────────────────────────────────
 function toggleRegiao() {
@@ -860,7 +1054,7 @@ async function carregarUsuarios() {
       const regiaoLabel = u.regiao_vinculada ? (REGIOES_LABEL[u.regiao_vinculada] || u.regiao_vinculada) : ''
       const isSelf = String(u.id) === String(meId)
       // Admin não pode tocar em usuários dono
-      const isProtegido = meuNivel === 'admin' && u.nivel === 'dono'
+      const isProtegido = meuNivel !== 'dono' && u.nivel === 'dono'
 
       const avatarHtml = u.foto_url
         ? `<div class="user-avatar" style="padding:0;overflow:hidden;"><img src="${API_BASE + u.foto_url}" alt="${u.nome}"></div>`
@@ -934,6 +1128,7 @@ function abrirModalEditar(u) {
     if (sel) sel.value = u.nivel === m.nivel_usuario ? (u.regiao_vinculada || '') : ''
   })
   toggleRegiaoModal()
+  renderPermissoesUsuario(u)
   document.getElementById('feedback-editar').className = 'feedback'
   document.getElementById('modal-editar').classList.add('open')
 }
@@ -978,6 +1173,7 @@ async function salvarEdicao() {
   fd.append('contato', contato)
   if (pass) fd.append('senha', pass)
   if (fotoInput.files && fotoInput.files[0]) fd.append('foto', fotoInput.files[0])
+  if (PERM_CATALOGO) fd.append('permissoes_extra', JSON.stringify(lerPermissoesUsuario()))
 
   try {
     const res = await apiFetchForm('/usuarios/' + _editId, fd)

@@ -597,6 +597,8 @@ textarea {
   .actions .btn { flex: none; width: 100%; }
 }
 </style>
+<!-- Módulos da campanha: bloqueia a página se estiver desligada -->
+<script src="../modulos.js" data-modulo="cadastro"></script>
 </head>
 
 <body>
@@ -1193,20 +1195,26 @@ async function iniciarPainel() {
   loginCard.style.visibility = 'hidden'; loginCard.style.pointerEvents = 'none';
   await carregarConfig(); // carrega candidatos e regiões do tenant
   panel.classList.remove('hidden');
+  aplicarModoMunicipal();
 
   const nomeDisplay = user.nome || user.usuario || 'Usuário';
   userName.textContent = nomeDisplay;
   const initials = nomeDisplay.split(' ').map(p => p[0]).slice(0, 2).join('').toUpperCase();
   document.getElementById('user-initials').textContent = initials;
 
-  if (user.nivel === 'visualizador') {
-    ['salvar-btn', 'btn-add-gasto'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.style.display = 'none';
-    });
+  // Permissões (nível + exceções do usuário) decidem o que aparece
+  if (window.Permissoes) await Permissoes.carregar();
+  const podeCadastro = (a) => (window.Permissoes ? Permissoes.pode(a) : user.nivel !== 'visualizador');
+  if (!podeCadastro('liderancas.criar') && !podeCadastro('liderancas.editar')) {
+    const el = document.getElementById('salvar-btn'); if (el) el.style.display = 'none';
   }
-
-  if (user.nivel === 'dono') {
+  if (!podeCadastro('gastos.lancar')) {
+    const el = document.getElementById('btn-add-gasto'); if (el) el.style.display = 'none';
+  }
+  if (!podeCadastro('cadastro_link.gerar')) {
+    document.querySelectorAll('[onclick*="abrirModalCadastro"]').forEach(el => el.style.display = 'none');
+  }
+  if (window.Permissoes ? Permissoes.pode('config.gerenciar') : user.nivel === 'dono') {
     const cardCand = document.getElementById('card-candidatos');
     if (cardCand) cardCand.style.display = 'block';
   }
@@ -1269,6 +1277,34 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
+
+// ===== MODO MUNICIPAL =====
+// Campanha municipal: cidade fixa (a da campanha), sem região, só bairros.
+function ehMunicipal() {
+  return configSistema && configSistema.tipo === 'municipal' && !!configSistema.cidade;
+}
+function mapaMunicipal() {
+  return (configSistema && configSistema.mapas && configSistema.mapas[0] && configSistema.mapas[0].id) || null;
+}
+function aplicarModoMunicipal() {
+  if (!ehMunicipal()) return;
+  const cidadeCampanha = configSistema.cidade;
+
+  // Esconde Região e Buscar cidade (a linha inteira)
+  const linhaRegiao = regiao.closest('.form-row');
+  if (linhaRegiao) linhaRegiao.style.display = 'none';
+
+  // Cidade fixa
+  cidade.innerHTML = '';
+  const o = document.createElement('option');
+  o.value = cidadeCampanha; o.textContent = cidadeCampanha;
+  cidade.appendChild(o);
+  cidade.value = cidadeCampanha;
+  cidade.disabled = true;
+
+  atualizarSeletorBairro();
+  carregarLiderancas();
+}
 
 // ===== BAIRRO SELECTOR =====
 function atualizarSeletorBairro() {
@@ -1407,7 +1443,8 @@ async function carregarLiderancas() {
 
   lista.innerHTML = `<div class="state-msg"><div class="icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg></div><p>Carregando...</p></div>`;
 
-  const mapa = cidade.value === 'Angra dos Reis' ? 'angra'
+  const mapa = ehMunicipal() ? (mapaMunicipal() || '')
+             : cidade.value === 'Angra dos Reis' ? 'angra'
              : cidade.value === 'Rio de Janeiro' ? 'rjcapital'
              : ''
   const query = mapa ? `?mapa=${mapa}` : ''
@@ -1505,9 +1542,9 @@ async function carregarLiderancas() {
         </div>
       </div>
       ${l.release ? `<p style="font-size:13px;color:var(--slate-500);margin:6px 0 10px;padding:8px 10px;background:var(--slate-100);border-radius:8px;line-height:1.5;">${l.release}</p>` : ''}
-      <div class="actions" ${user.nivel === 'visualizador' ? 'style="display:none;"' : ''}>
-        <button class="btn btn-secondary btn-sm btn-edit" data-id="${l.id}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"/></svg>️ Editar</button>
-        <button class="btn btn-danger btn-sm btn-excluir" data-id="${l.id}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/></svg> Excluir</button>
+      <div class="actions">
+        <button class="btn btn-secondary btn-sm btn-edit" ${(window.Permissoes ? Permissoes.pode('liderancas.editar') : true) ? '' : 'style="display:none;"'} data-id="${l.id}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"/></svg>️ Editar</button>
+        <button class="btn btn-danger btn-sm btn-excluir" ${(window.Permissoes ? Permissoes.pode('liderancas.excluir') : true) ? '' : 'style="display:none;"'} data-id="${l.id}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/></svg> Excluir</button>
       </div>
     `;
 
@@ -1523,8 +1560,7 @@ async function carregarLiderancas() {
 
 /* ===== EDITAR ===== */
 function editarLiderancaCompleta(id, nomeVal, contatoVal, votosVal, perfilVal, respVal, statusVal, releaseVal, vinculoVal, apelidoVal, redeSocialVal, cepVal, bairroVal, latVal, lngVal) {
-  const user = JSON.parse(localStorage.getItem('user'));
-  if (user.nivel === 'visualizador') return;
+  if (!(window.Permissoes ? Permissoes.pode('liderancas.editar') : true)) return;
 
   editandoId = id;
   liderancaSelecionadaId = id;
@@ -1710,7 +1746,7 @@ document.addEventListener('DOMContentLoaded', () => setTimeout(acInicializar, 50
 /* ===== SALVAR ===== */
 async function salvar() {
   const user = JSON.parse(localStorage.getItem('user'));
-  if (user.nivel === 'visualizador') {
+  if (!(window.Permissoes ? Permissoes.pode(editandoId ? 'liderancas.editar' : 'liderancas.criar') : user.nivel !== 'visualizador')) {
     alert('Seu nível de acesso não permite salvar dados.');
     return;
   }
@@ -1727,12 +1763,16 @@ async function salvar() {
 
   const fd = new FormData();
   fd.append('cidade', cidadeOuBairro);
-  const mapaVal = cidade.value === 'Angra dos Reis' ? 'angra'
+  const mapaVal = ehMunicipal() ? (mapaMunicipal() || '')
+                : cidade.value === 'Angra dos Reis' ? 'angra'
                 : cidade.value === 'Rio de Janeiro' ? 'rjcapital'
                 : ''
   if (mapaVal) fd.append('mapa', mapaVal);
-  // Região é obrigatória — derivar da cidade se não estiver selecionada
-  const regiaoFinal = regiao.value || getRegiaoParaCidade(cidade.value);
+  // Região é obrigatória — derivar da cidade se não estiver selecionada.
+  // Campanha municipal não tem regiões: usa o mapa da cidade (mesmo padrão do mapa de Angra).
+  const regiaoFinal = ehMunicipal()
+    ? (mapaVal || 'municipal')
+    : (regiao.value || getRegiaoParaCidade(cidade.value));
   if (!regiaoFinal) {
     alert('Não foi possível determinar a região desta cidade. Selecione a região manualmente.');
     btn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z"/></svg> Salvar liderança';
@@ -1793,7 +1833,7 @@ async function salvar() {
 /* ===== EXCLUIR ===== */
 async function excluir(id) {
   const user = JSON.parse(localStorage.getItem('user'));
-  if (user.nivel === 'visualizador') { alert('Sem permissão.'); return; }
+  if (!(window.Permissoes ? Permissoes.pode('liderancas.excluir') : true)) { alert('Sem permissão.'); return; }
   if (!confirm('Tem certeza que deseja excluir esta liderança?')) return;
   await apiFetch('/api/liderancas/' + id, { method: 'DELETE' });
   carregarLiderancas();
@@ -1827,7 +1867,7 @@ async function carregarGastos(liderancaId) {
   const total = await totalRes.json();
   document.getElementById('totalGasto').textContent = Number(total.total).toFixed(2).replace('.', ',');
 
-  if (user.nivel === 'visualizador') {
+  if (!(window.Permissoes ? Permissoes.pode('gastos.lancar') : true)) {
     ['valorGasto','descricaoGasto'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.parentElement.style.display = 'none';
@@ -1839,8 +1879,7 @@ async function carregarGastos(liderancaId) {
 }
 
 async function salvarGasto() {
-  const user = JSON.parse(localStorage.getItem('user'));
-  if (user.nivel === 'visualizador') return;
+  if (!(window.Permissoes ? Permissoes.pode('gastos.lancar') : true)) return;
   if (!liderancaSelecionadaId) { alert('Selecione uma liderança para editar primeiro'); return; }
 
   const valor = document.getElementById('valorGasto').value;

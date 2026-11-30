@@ -318,8 +318,18 @@
     <a href="./home.html" class="btn-back"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18"/></svg> Voltar</a>
   </div>
 
+  <!-- Campanha sendo configurada (só superadmin) -->
+  <div id="campanha-bar" style="display:none;margin:0 0 14px;">
+    <div class="toggle-row" style="gap:12px;flex-wrap:wrap;">
+      <div class="toggle-info"><div class="toggle-nome">Campanha sendo configurada</div>
+        <div class="toggle-meta">Todas as abas abaixo editam a campanha escolhida</div></div>
+      <select id="campanha-alvo" onchange="trocarCampanhaAlvo(this.value)" style="min-width:280px;padding:8px 10px;border-radius:8px;border:1.5px solid #e2e8f0;font-size:14px;"></select>
+    </div>
+  </div>
+
   <!-- Tabs -->
   <div class="tabs-bar">
+    <button class="tab-btn" data-tab="campanha" onclick="abrirTab('campanha')">Campanha</button>
     <button class="tab-btn ativo" data-tab="candidatos" onclick="abrirTab('candidatos')">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 0 1 1.04 0l2.125 5.111a.563.563 0 0 0 .475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 0 0-.182.557l1.285 5.385a.562.562 0 0 1-.84.61l-4.725-2.885a.562.562 0 0 0-.586 0L6.982 20.54a.562.562 0 0 1-.84-.61l1.285-5.386a.562.562 0 0 0-.182-.557l-4.204-3.602a.562.562 0 0 1 .321-.988l5.518-.442a.563.563 0 0 0 .475-.345L11.48 3.5Z"/></svg> Candidatos <span class="tab-badge" id="badge-cands">0</span>
     </button>
@@ -335,6 +345,8 @@
     <button class="tab-btn" data-tab="identidade" onclick="abrirTab('identidade')">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="18" height="18" class="hi" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 21h19.5m-18-18v18m10.5-18v18m6-13.5V21M6.75 6.75h.75m-.75 3h.75m-.75 3h.75m3-6h.75m-.75 3h.75m-.75 3h.75M6.75 21v-3.375c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21M3 3h12m-.75 4.5H21m-3.75 3.75h.008v.008h-.008v-.008Zm0 3h.008v.008h-.008v-.008Zm0 3h.008v.008h-.008v-.008Z"/></svg> Identidade
     </button>
+    <button class="tab-btn" data-tab="modulos" onclick="abrirTab('modulos')">Módulos</button>
+    <button class="tab-btn" data-tab="permissoes" onclick="abrirTab('permissoes')">Permissões</button>
   </div>
 
   <!-- ══════════════════════════════════════
@@ -658,6 +670,90 @@
   <!-- ══════════════════════════════════════
        TAB: IDENTIDADE
   ══════════════════════════════════════ -->
+  <!-- ══════════════════════════════════════
+       TAB: CAMPANHA
+  ══════════════════════════════════════ -->
+  <div class="tab-panel" id="tab-campanha">
+    <div class="wrap">
+      <div class="info-box">
+        <strong>Campanha</strong> define se o sistema funciona no modo <strong>estadual</strong> (mapa do estado, regiões)
+        ou <strong>municipal</strong> (uma cidade: mapa, cadastro e lista focados nela).
+        O candidato (vereador), as cores e a logo ficam nas abas <strong>Candidatos</strong> e <strong>Identidade</strong>.
+      </div>
+      <div class="card">
+        <div class="card-title">Tipo de campanha</div>
+        <div class="form-row" style="gap:12px;flex-wrap:wrap;">
+          <label class="toggle-row" style="flex:1;min-width:220px;cursor:pointer;">
+            <input type="radio" name="camp-tipo" value="estadual" onchange="atualizarFormCampanha()" style="accent-color:#1565c0;">
+            <div class="toggle-info"><div class="toggle-nome">Estadual</div><div class="toggle-meta">Mapa do estado, regiões e cidades</div></div>
+          </label>
+          <label class="toggle-row" style="flex:1;min-width:220px;cursor:pointer;">
+            <input type="radio" name="camp-tipo" value="municipal" onchange="atualizarFormCampanha()" style="accent-color:#1565c0;">
+            <div class="toggle-info"><div class="toggle-nome">Municipal</div><div class="toggle-meta">Uma cidade: bairros e distritos</div></div>
+          </label>
+        </div>
+        <div class="form-row" style="margin-top:14px;">
+          <div class="form-group" id="camp-cidade-group">
+            <label>Cidade</label>
+            <input type="text" id="camp-cidade" list="camp-cidades-lista" placeholder="ex: Angra dos Reis">
+            <datalist id="camp-cidades-lista"></datalist>
+            <span class="hint" id="camp-cidade-hint">Cidades com mapa pronto aparecem na lista; o mapa é ligado automaticamente.</span>
+          </div>
+          <div class="form-group">
+            <label>Cargo disputado</label>
+            <input type="text" id="camp-cargo" list="camp-cargos-lista" placeholder="ex: vereador">
+            <datalist id="camp-cargos-lista">
+              <option value="vereador"><option value="prefeito"><option value="deputado estadual">
+              <option value="deputado federal"><option value="senador"><option value="governador">
+            </datalist>
+          </div>
+        </div>
+        <div id="camp-msg" class="alert" style="display:none;margin-top:10px;"></div>
+        <button class="btn-primary" style="margin-top:12px;" onclick="salvarCampanha()">Salvar campanha</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       TAB: MÓDULOS
+  ══════════════════════════════════════ -->
+  <div class="tab-panel" id="tab-modulos">
+    <div class="wrap">
+      <div class="info-box">
+        <strong>Módulos</strong> — desligue o que esta campanha não usa. Módulos desligados somem da Home e,
+        se abertos pelo endereço, voltam para a Home. <strong>Gestão de Acessos</strong> e <strong>Configurações</strong> ficam sempre ligados.
+      </div>
+      <div class="card">
+        <div class="card-title">Módulos da campanha</div>
+        <div id="modulos-lista" style="display:flex;flex-direction:column;gap:10px;"><div class="empty-state">Carregando...</div></div>
+        <div id="modulos-msg" class="alert" style="display:none;margin-top:10px;"></div>
+        <button class="btn-primary" style="margin-top:12px;" onclick="salvarModulos()">Salvar módulos</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       TAB: PERMISSÕES
+  ══════════════════════════════════════ -->
+  <div class="tab-panel" id="tab-permissoes">
+    <div class="wrap">
+      <div class="info-box">
+        <strong>Permissões por nível</strong> — marque o que cada nível de usuário pode fazer nesta campanha.
+        Exceções para uma pessoa específica são feitas em <strong>Gestão de Acessos</strong>, no botão de editar do usuário.
+        Itens com <span style="color:#d97706;font-weight:700;">●</span> foram alterados em relação ao padrão.
+      </div>
+      <div class="card">
+        <div class="card-title">O que cada nível pode fazer</div>
+        <div id="perm-tabela" style="overflow-x:auto;"><div class="empty-state">Carregando...</div></div>
+        <div id="perm-msg" class="alert" style="display:none;margin-top:10px;"></div>
+        <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;">
+          <button class="btn-primary" onclick="salvarPermissoes()">Salvar permissões</button>
+          <button class="btn-secondary" onclick="restaurarPermissoes()">Voltar ao padrão</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="tab-panel" id="tab-identidade">
     <div class="wrap">
 
@@ -726,6 +822,7 @@
 </div><!-- /#app -->
 
 <script src="tenant.js"></script>
+<script src="modulos.js"></script>
 <script>
 'use strict';
 const API = 'https://map-backend-j88s.onrender.com';
@@ -734,7 +831,7 @@ const getToken = () => localStorage.getItem('token');
 /* ══ HELPER: fetch com auth ══ */
 async function apiFetch(path, opts = {}) {
   const token = getToken();
-  const res = await fetch(API + '/api' + path, {
+  const res = await fetch(API + '/api' + comAlvo(path), {
     ...opts,
     headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(opts.headers || {}) }
   });
@@ -767,28 +864,220 @@ async function login() {
     });
     if (!res.ok) throw new Error('credenciais');
     const d = await res.json();
-    if (d.user?.nivel !== 'dono') throw new Error('acesso_negado');
     localStorage.setItem('token', d.accessToken);
     localStorage.setItem('user',  JSON.stringify(d.user));
+    // Acesso: permissão "Alterar configurações da campanha" (dono sempre tem)
+    if (window.Permissoes) await Permissoes.carregar();
+    const podeConfig = window.Permissoes ? Permissoes.pode('config.gerenciar') : d.user?.nivel === 'dono';
+    if (!podeConfig) {
+      localStorage.removeItem('token'); localStorage.removeItem('user'); localStorage.removeItem('refreshToken');
+      throw new Error('acesso_negado');
+    }
     iniciarApp();
   } catch(e) {
     err.textContent = e.message === 'acesso_negado'
-      ? 'Acesso restrito ao dono do sistema'
+      ? 'Você não tem permissão para alterar as configurações'
       : 'Usuário ou senha inválidos';
     err.style.display = 'block';
   } finally { btn.textContent = 'Entrar'; btn.disabled = false; }
 }
 
-function iniciarApp() {
+async function iniciarApp() {
   document.getElementById('login-overlay').classList.add('hidden');
   document.getElementById('app').style.display = 'block';
-  carregarCandidatos();
-  carregarMapas();
-  carregarRegioes();
-  carregarIdentidade();
-  carregarVisibilidadeMapas();
-  carregarCardsHome();
+  await iniciarSeletorCampanha();   // superadmin escolhe a campanha antes de carregar as abas
+  recarregarTudo();
 }
+
+/* ══════════════════════════════════════
+   CAMPANHA-ALVO (superadmin configura qualquer campanha)
+══════════════════════════════════════ */
+let TENANT_ALVO = null;          // null = a campanha do próprio login
+let MEU_TENANT  = null;
+let CAMPANHAS   = [];
+function comAlvo(path) {
+  if (TENANT_ALVO == null || String(TENANT_ALVO) === String(MEU_TENANT)) return path;
+  return path + (path.includes('?') ? '&' : '?') + 'tenant_id=' + encodeURIComponent(TENANT_ALVO);
+}
+async function iniciarSeletorCampanha() {
+  MEU_TENANT = (window.getTenantDoToken && window.getTenantDoToken()) || null;
+  try {
+    const r = await fetch(API + '/api/admin/tenants', { headers: { Authorization: 'Bearer ' + getToken() } });
+    if (!r.ok) return;                         // não é superadmin: sem seletor
+    CAMPANHAS = await r.json();
+  } catch { return; }
+  const salvo = sessionStorage.getItem('paralax_tenant_alvo');
+  if (salvo && CAMPANHAS.some(c => String(c.tenant_id) === salvo)) TENANT_ALVO = salvo;
+  const sel = document.getElementById('campanha-alvo');
+  sel.innerHTML = CAMPANHAS.map(c => {
+    const tipo = c.tipo === 'municipal' ? `Municipal · ${c.cidade || ''}` : 'Estadual';
+    const nome = c.nome || c.nome_sistema || ('Campanha ' + c.tenant_id);
+    return `<option value="${c.tenant_id}">${nome} — ${tipo}${c.eh_atual ? ' (sua)' : ''}</option>`;
+  }).join('');
+  sel.value = TENANT_ALVO ?? String(MEU_TENANT);
+  document.getElementById('campanha-bar').style.display = 'block';
+}
+function trocarCampanhaAlvo(valor) {
+  TENANT_ALVO = valor;
+  sessionStorage.setItem('paralax_tenant_alvo', valor);
+  recarregarTudo();
+}
+function recarregarTudo() {
+  carregarCandidatos(); carregarMapas(); carregarRegioes(); carregarIdentidade();
+  carregarVisibilidadeMapas(); carregarCardsHome();
+  carregarCampanha(); carregarModulos(); carregarPermissoes();
+}
+function msg(id, texto, ok) {
+  const el = document.getElementById(id);
+  el.textContent = texto; el.className = 'alert ' + (ok ? 'alert-success' : 'alert-error'); el.style.display = 'block';
+  if (ok) setTimeout(() => el.style.display = 'none', 3500);
+}
+
+/* ══════════════════════════════════════
+   CAMPANHA
+══════════════════════════════════════ */
+let CAMPANHA = null;
+async function carregarCampanha() {
+  try {
+    const r = await apiFetch('/admin/config/campanha');
+    CAMPANHA = await r.json();
+    document.querySelectorAll('input[name=camp-tipo]').forEach(i => i.checked = i.value === (CAMPANHA.tipo || 'estadual'));
+    document.getElementById('camp-cidade').value = CAMPANHA.cidade || '';
+    document.getElementById('camp-cargo').value  = CAMPANHA.cargo  || '';
+    document.getElementById('camp-cidades-lista').innerHTML =
+      (CAMPANHA.cidades_com_mapa || []).map(c => `<option value="${c.nome}">`).join('');
+    atualizarFormCampanha();
+  } catch (e) { console.warn('[campanha]', e); }
+}
+function atualizarFormCampanha() {
+  const tipo = document.querySelector('input[name=camp-tipo]:checked')?.value || 'estadual';
+  document.getElementById('camp-cidade-group').style.display = tipo === 'municipal' ? '' : 'none';
+}
+async function salvarCampanha() {
+  const tipo   = document.querySelector('input[name=camp-tipo]:checked')?.value || 'estadual';
+  const cidade = document.getElementById('camp-cidade').value.trim();
+  const cargo  = document.getElementById('camp-cargo').value.trim();
+  if (tipo === 'municipal' && !cidade) return msg('camp-msg', 'Informe a cidade da campanha municipal.', false);
+  try {
+    const r = await apiFetch('/admin/config/campanha', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo, cidade: tipo === 'municipal' ? cidade : null, cargo }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Erro ao salvar');
+    msg('camp-msg', 'Campanha salva.' + (d.mapa_adicionado ? ` Mapa de ${cidade} ligado.` : ''), true);
+    carregarModulos(); carregarMapas(); carregarVisibilidadeMapas(); carregarPermissoes();
+  } catch (e) { msg('camp-msg', e.message, false); }
+}
+
+/* ══════════════════════════════════════
+   MÓDULOS
+══════════════════════════════════════ */
+async function carregarModulos() {
+  const box = document.getElementById('modulos-lista');
+  try {
+    const r = await apiFetch('/admin/config/campanha');
+    const camp = await r.json();
+    const ativos = Array.isArray(camp.modulos) ? new Set(camp.modulos) : null;   // null = todos
+    const catalogo = (window.Modulos && Modulos.CATALOGO) || [];
+    box.innerHTML = catalogo.map(m => {
+      const soEstadual = m.tipos && !m.tipos.includes(camp.tipo || 'estadual');
+      const ligado = m.fixo || (!soEstadual && (ativos === null || ativos.has(m.id)));
+      const travado = m.fixo || soEstadual;
+      const nota = m.fixo ? 'Sempre ligado' : soEstadual ? 'Só existe em campanha estadual' : (ligado ? 'Ligado' : 'Desligado');
+      return `
+      <div class="toggle-row ${ligado ? '' : 'desligado'}">
+        <div class="toggle-info">
+          <div class="toggle-nome">${m.nome}</div>
+          <div class="toggle-meta">${nota}</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-modulo="${m.id}" ${ligado ? 'checked' : ''} ${travado ? 'disabled' : ''}
+            onchange="this.closest('.toggle-row').classList.toggle('desligado', !this.checked)">
+          <span class="switch-slider"></span>
+        </label>
+      </div>`;
+    }).join('');
+  } catch (e) { box.innerHTML = '<div class="empty-state">Erro ao carregar módulos</div>'; }
+}
+async function salvarModulos() {
+  const chks = [...document.querySelectorAll('#modulos-lista input[data-modulo]')];
+  const editaveis = chks.filter(c => !c.disabled);
+  // Tudo ligado = null (módulos novos no futuro já nascem ligados)
+  const modulos = editaveis.every(c => c.checked)
+    ? null
+    : chks.filter(c => c.checked || (c.disabled && Modulos.CATALOGO.find(m => m.id === c.dataset.modulo)?.fixo))
+          .map(c => c.dataset.modulo);
+  try {
+    const r = await apiFetch('/admin/config/campanha', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ modulos }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Erro ao salvar');
+    msg('modulos-msg', 'Módulos salvos.', true);
+  } catch (e) { msg('modulos-msg', e.message, false); }
+}
+
+/* ══════════════════════════════════════
+   PERMISSÕES
+══════════════════════════════════════ */
+const NIVEL_NOME = { dono: 'Dono', admin: 'Admin', visualizador: 'Visualizador', lider_regiao: 'Líder de Região', lider_capital: 'Líder Capital' };
+let PERM = null;
+async function carregarPermissoes() {
+  const box = document.getElementById('perm-tabela');
+  try {
+    const [rp, rc] = await Promise.all([apiFetch('/admin/permissoes'), apiFetch('/admin/config')]);
+    PERM = await rp.json();
+    const cfg = await rc.json();
+    const nomes = { ...NIVEL_NOME };
+    (cfg.mapas || []).forEach(m => { nomes[m.nivel_usuario] = 'Líder — ' + m.nome; });
+    // Campanha municipal não usa os níveis de região do estado
+    const niveis = PERM.niveis.filter(n => cfg.tipo !== 'municipal' || !['lider_regiao', 'lider_capital'].includes(n));
+    const fixas = new Set(PERM.fixas_dono || []);
+    let grupoAtual = null;
+    let html = `<table class="cards-table"><thead><tr><th>Ação</th>${niveis.map(n => `<th>${nomes[n] || n}</th>`).join('')}</tr></thead><tbody>`;
+    PERM.catalogo.forEach(p => {
+      if (p.grupo !== grupoAtual) {
+        grupoAtual = p.grupo;
+        html += `<tr><td colspan="${niveis.length + 1}" style="background:#f8fafc;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#64748b;">${p.grupo}</td></tr>`;
+      }
+      html += `<tr><td>${p.nome}</td>` + niveis.map(n => {
+        const marcado = PERM.efetiva[n]?.[p.id];
+        const custom = PERM.personalizado?.[n] && typeof PERM.personalizado[n][p.id] === 'boolean';
+        const travado = n === 'dono' && fixas.has(p.id);
+        return `<td><input type="checkbox" data-nivel="${n}" data-acao="${p.id}" ${marcado ? 'checked' : ''} ${travado ? 'disabled title="O dono sempre tem esta permissão"' : ''}>${custom ? '<span style="color:#d97706;font-weight:700;margin-left:3px;">●</span>' : ''}</td>`;
+      }).join('') + '</tr>';
+    });
+    box.innerHTML = html + '</tbody></table>';
+  } catch (e) { box.innerHTML = '<div class="empty-state">Erro ao carregar permissões</div>'; }
+}
+async function salvarPermissoes() {
+  const permissoes = {};
+  document.querySelectorAll('#perm-tabela input[data-nivel]').forEach(c => {
+    (permissoes[c.dataset.nivel] ||= {})[c.dataset.acao] = c.checked;
+  });
+  try {
+    const r = await apiFetch('/admin/permissoes', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ permissoes }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Erro ao salvar');
+    msg('perm-msg', 'Permissões salvas.', true);
+    carregarPermissoes();
+  } catch (e) { msg('perm-msg', e.message, false); }
+}
+async function restaurarPermissoes() {
+  if (!confirm('Voltar todas as permissões desta campanha ao padrão do sistema?')) return;
+  try {
+    const r = await apiFetch('/admin/permissoes', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ permissoes: null }),
+    });
+    if (!r.ok) throw new Error('Erro ao restaurar');
+    msg('perm-msg', 'Permissões restauradas ao padrão.', true);
+    carregarPermissoes();
+  } catch (e) { msg('perm-msg', e.message, false); }
+}
+
 
 /* ══════════════════════════════════════
    HOME — VISIBILIDADE DOS MAPAS
@@ -1167,7 +1456,7 @@ async function salvarCandidato() {
     const foto = document.getElementById('c-foto').files[0];
     if (foto) fd.append('foto', foto);
 
-    const res = await fetch(API + '/api/admin/config/candidatos', {
+    const res = await fetch(API + '/api' + comAlvo('/admin/config/candidatos'), {
       method: 'POST', headers: { Authorization: 'Bearer ' + getToken() }, body: fd
     });
     if (!res.ok) { const d = await res.json(); throw new Error(d.error || 'Erro ' + res.status); }
@@ -1692,7 +1981,12 @@ document.addEventListener('DOMContentLoaded', () => {
   /* Auto-login se já tem token válido */
   const token = getToken();
   const user  = JSON.parse(localStorage.getItem('user') || '{}');
-  if (token && user?.nivel === 'dono') iniciarApp();
+  if (token && user?.nivel) {
+    (window.Permissoes ? Permissoes.carregar() : Promise.resolve()).then(() => {
+      const podeConfig = window.Permissoes ? Permissoes.pode('config.gerenciar') : user.nivel === 'dono';
+      if (podeConfig) iniciarApp();
+    });
+  }
 });
 </script>
 <script src="./assets/icons.js"></script>

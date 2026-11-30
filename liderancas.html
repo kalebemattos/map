@@ -1162,6 +1162,8 @@
       .tab-btn { flex: 1; justify-content: center; padding: 8px 10px; }
     }
   </style>
+<!-- Módulos da campanha: bloqueia a página se estiver desligada -->
+<script src="modulos.js" data-modulo="liderancas"></script>
 </head>
 <body>
 
@@ -1260,7 +1262,7 @@
         <div class="controls-divider"></div>
 
         <div class="filter-group">
-          <span class="filter-label">Região</span>
+          <span class="filter-label" id="filtro-regiao-label">Região</span>
           <select id="filtro-regiao">
             <option value="todas">Todas</option>
             <option value="metropolitana">Metropolitana</option>
@@ -1311,9 +1313,9 @@
             <th>Foto</th>
             <th>Nome</th>
             <th>Contato</th>
-            <th>Cidade</th>
+            <th id="th-cidade">Cidade</th>
             <th>Bairro</th>
-            <th>Região</th>
+            <th id="th-regiao">Região</th>
             <th>Votos</th>
             <th>Campanha</th>
             <th>Aniversário</th>
@@ -1546,7 +1548,58 @@
       document.getElementById('login-card').style.display = 'none';
       document.getElementById('conteudo-lista').style.display = 'block';
       await carregarConfig();
+      await aplicarModoMunicipal();
       carregarLiderancas();
+    }
+
+    // ===== MODO MUNICIPAL =====
+    // Campanha municipal: lista só a cidade da campanha, agrupada por bairro,
+    // e o filtro de Região vira Distrito (lido do distritos.js do mapa da cidade).
+    let MAPA_MUNICIPAL = null;
+    function carregarScript(src) {
+      return new Promise(resolve => {
+        const el = document.createElement('script');
+        el.src = src; el.onload = () => resolve(true); el.onerror = () => resolve(false);
+        document.head.appendChild(el);
+      });
+    }
+    async function aplicarModoMunicipal() {
+      if (!configSistema || configSistema.tipo !== 'municipal') return;
+      MAPA_MUNICIPAL = (configSistema.mapas && configSistema.mapas[0] && configSistema.mapas[0].id) || null;
+      if (!MAPA_MUNICIPAL) return;
+
+      const ok = await carregarScript(`./${MAPA_MUNICIPAL}/distritos.js`);
+      // distritos.js declara `const distritos` (escopo global de script, não window)
+      let mapaDistritos = null;
+      try { mapaDistritos = ok ? distritos : null; } catch (_) { mapaDistritos = null; }
+
+      const sel = document.getElementById('filtro-regiao');
+      document.getElementById('filtro-regiao-label').textContent = 'Distrito';
+      const th = document.getElementById('th-regiao'); if (th) th.textContent = 'Distrito';
+      const thc = document.getElementById('th-cidade'); if (thc) thc.textContent = 'Bairro';
+      // A coluna "Cidade" já mostra o bairro: esconde a coluna "Bairro" (5ª) e troca os rótulos
+      const css = document.createElement('style');
+      css.textContent = '#lista td:nth-child(5) { display: none; }';
+      document.head.appendChild(css);
+      if (thc && thc.nextElementSibling) thc.nextElementSibling.style.display = 'none';
+      document.querySelectorAll('#conteudo-lista .stat-label').forEach(el => {
+        if (el.textContent.trim() === 'Cidades') el.textContent = 'Bairros';
+      });
+
+      // `regions` (data.js) passa a ser distrito → bairros, usado pelos filtros e pela coluna
+      if (typeof regions !== 'undefined') Object.keys(regions).forEach(k => delete regions[k]);
+      sel.innerHTML = '<option value="todas">Todos</option>';
+      if (mapaDistritos && typeof regions !== 'undefined') {
+        Object.entries(mapaDistritos).forEach(([nome, d]) => {
+          regions[nome] = (d && d.bairros) || [];
+          const o = document.createElement('option');
+          o.value = nome; o.textContent = nome;
+          sel.appendChild(o);
+        });
+      } else {
+        // Sem distritos para este mapa: esconde o filtro
+        sel.closest('.filter-group').style.display = 'none';
+      }
     }
 
     function logout() {
@@ -1564,7 +1617,7 @@
     // ===== CARREGAR DADOS =====
     async function carregarLiderancas() {
       try {
-        const res = await apiFetch('/liderancas');
+        const res = await apiFetch(MAPA_MUNICIPAL ? `/liderancas?mapa=${encodeURIComponent(MAPA_MUNICIPAL)}` : '/liderancas');
         const dados = await res.json();
         todasLiderancas = [];
         if (Array.isArray(dados)) {
@@ -1667,7 +1720,7 @@
       document.getElementById('stat-ativas').textContent  = ativas.toLocaleString('pt-BR');
       document.getElementById('stat-cidades').textContent = cidades;
       document.getElementById('subtitle-info').textContent =
-        `${total} pessoas em ${cidades} cidades`;
+        `${total} pessoas em ${cidades} ${MAPA_MUNICIPAL ? 'bairros' : 'cidades'}`;
     }
 
     // ===== FILTROS =====
@@ -2432,7 +2485,7 @@
       const grid  = document.getElementById('dobrada-grid');
       const cands = configSistema.candidatos || [];
       const user  = JSON.parse(localStorage.getItem('user') || '{}');
-      const podeEditar = user.nivel === 'dono' || user.nivel === 'admin';
+      const podeEditar = window.Permissoes ? Permissoes.pode('dobradas.editar') : (user.nivel === 'dono' || user.nivel === 'admin');
 
       document.getElementById('dob-count-label').textContent =
         lista.length === todasDobradas.length

@@ -155,12 +155,10 @@ function iniciarLogin() {
     btn.disabled = true;
 
     try {
-      // Inclui tenantId numérico para o backend filtrar pelo tenant correto.
-      // window.TENANT_NUM_ID é definido em tenant.js (1 = padrão, 2 = betão, etc.).
-      const tenantId = (typeof window.TENANT_NUM_ID !== 'undefined' &&
-                        window.TENANT_NUM_ID != null &&
-                        window.TENANT_NUM_ID > 1)
-        ? window.TENANT_NUM_ID
+      // O login decide a campanha. Só envia tenantId se um deploy dedicado
+      // fixou um tenant em tenant.js (window.TENANT_FIXO).
+      const tenantId = (window.TENANT_FIXO != null && window.TENANT_FIXO !== '')
+        ? window.TENANT_FIXO
         : undefined;
 
       const res = await _rawFetch(`${window.API_URL}/login`, {

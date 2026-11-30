@@ -1,18 +1,35 @@
 /**
- * tenant.js — Configuração por implantação
+ * tenant.js — Identificação da campanha (tenant)
  *
- * ⚠️  Edite AMBAS as variáveis ao fazer deploy para um novo tenant.
+ * Todas as campanhas (estadual e municipais) rodam no MESMO site.
+ * Quem decide o tenant é o LOGIN: o backend grava o tenantId no token e
+ * todas as rotas filtram por ele. Não é preciso editar nada aqui por deploy.
  *
- * TENANT_ID      → slug de texto usado na tabela tenant_config (ex: 'betao', 'pirai')
- * TENANT_NUM_ID  → id numérico da tabela usuarios (ex: 1, 2, 3...)
- *
- * Exemplos:
- *   Tenant padrão:   TENANT_ID = 'default',  TENANT_NUM_ID = 1
- *   Campanha Betão:  TENANT_ID = 'betao',    TENANT_NUM_ID = 2
- *   Piraí:           TENANT_ID = 'pirai',    TENANT_NUM_ID = 3  (ajuste conforme o banco)
+ * window.TENANT_ID     → sempre 'default' = "use o tenant do token".
+ *                        (qualquer outro valor faria as páginas pedirem
+ *                         /api/config?tenant=X e ignorar o token)
+ * window.TENANT_NUM_ID → id da campanha do usuário logado (lido do token;
+ *                        null antes do login). Só leitura, informativo.
+ * window.TENANT_FIXO   → null. Só preencha (número) num deploy dedicado a uma
+ *                        única campanha, para o login aceitar só aquele tenant.
  */
-window.TENANT_ID     = 'default';
-window.TENANT_NUM_ID = 1;          // tenant_id numérico na tabela usuarios
+window.TENANT_ID   = 'default';
+window.TENANT_FIXO = null;
+
+// Lê o tenantId do payload do JWT salvo (sem validar — a validação é do backend)
+window.getTenantDoToken = function () {
+  try {
+    const t = localStorage.getItem('token');
+    if (!t) return null;
+    const b64 = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(b64 + '==='.slice((b64.length + 3) % 4)));
+    return payload.tenantId ?? null;
+  } catch { return null; }
+};
+Object.defineProperty(window, 'TENANT_NUM_ID', {
+  configurable: true,
+  get: () => window.getTenantDoToken(),
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INTERCEPTOR GLOBAL DE FETCH — renovação automática de token em qualquer página
