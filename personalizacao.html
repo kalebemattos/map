@@ -786,19 +786,28 @@
           <div id="ap-prev-brilho" style="position:absolute;width:260px;height:260px;left:-80px;top:-90px;border-radius:50%;filter:blur(50px);background:radial-gradient(circle, color-mix(in srgb, var(--d1) 40%, transparent), transparent 70%);"></div>
           <div style="position:relative;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center;">
             <div id="ap-prev-titulo" style="font-family:'Sora',sans-serif;font-weight:900;font-size:40px;line-height:1;letter-spacing:-1.5px;
-              background:linear-gradient(160deg,#fff 0%, color-mix(in srgb, var(--d1) 35%, white) 45%, color-mix(in srgb, var(--d2) 85%, white) 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;">Candidato — 2028</div>
+              background:linear-gradient(160deg,var(--tit1,#fff) 0%, var(--tit2,color-mix(in srgb, var(--d1) 35%, white)) 45%, var(--tit3,color-mix(in srgb, var(--d2) 85%, white)) 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;">Candidato — 2028</div>
+            <div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--txt-sec,rgba(255,255,255,.4));margin-top:-8px;">Campanha para vereador</div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+              <div style="width:180px;padding:12px 14px;border-radius:14px;text-align:left;color:#fff;border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(12px);
+                background:color-mix(in srgb, var(--ind-painel, var(--tema-painel)) calc((var(--tema-painel-op) + 7) * 1%), transparent);">
+                <div style="font-size:11px;font-weight:700;">Indicador</div>
+                <div style="height:5px;border-radius:9px;background:rgba(255,255,255,.12);margin:8px 0;overflow:hidden;"><div style="width:62%;height:100%;border-radius:9px;background:var(--ind-barra,#fbbf24);"></div></div>
+                <div style="display:flex;justify-content:space-between;font-size:11px;">
+                  <span>Lideranças <b style="color:var(--ind-lid,#fff);">48</b></span><span>Dobradas <b style="color:var(--ind-dob,#34d399);">12</b></span>
+                </div>
+              </div>
               <div style="width:180px;padding:14px;border-radius:14px;text-align:left;color:#fff;border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(12px);
                 background:color-mix(in srgb, var(--tema-painel) calc(var(--tema-painel-op) * 1%), transparent);">
                 <div id="ap-prev-icone" style="width:32px;height:32px;border-radius:9px;margin-bottom:10px;background:rgba(21,101,192,.3);"></div>
-                <div style="font-weight:700;font-size:13px;">Mapa da campanha</div>
-                <div style="font-size:11px;opacity:.55;margin-top:3px;">Lideranças por bairro</div>
+                <div style="font-weight:700;font-size:13px;color:var(--txt-titulo,#fff);">Mapa da campanha</div>
+                <div style="font-size:11px;margin-top:3px;color:var(--txt-desc,rgba(255,255,255,.6));">Lideranças por bairro</div>
               </div>
               <div style="width:180px;padding:14px;border-radius:14px;text-align:left;color:#fff;border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(12px);
                 background:color-mix(in srgb, var(--tema-painel) calc(var(--tema-painel-op) * 1%), transparent);">
                 <div id="ap-prev-icone2" style="width:32px;height:32px;border-radius:9px;margin-bottom:10px;background:rgba(124,58,237,.3);"></div>
-                <div style="font-weight:700;font-size:13px;">Lista de lideranças</div>
-                <div style="font-size:11px;opacity:.55;margin-top:3px;">Busca por nome e bairro</div>
+                <div style="font-weight:700;font-size:13px;color:var(--txt-titulo,#fff);">Lista de lideranças</div>
+                <div style="font-size:11px;margin-top:3px;color:var(--txt-desc,rgba(255,255,255,.6));">Busca por nome e bairro</div>
               </div>
             </div>
           </div>
@@ -858,6 +867,48 @@
           <label class="checkbox-row"><input type="radio" name="ap-icones" value="variados" onchange="apAtualizar()"> Cores variadas (padrão)</label>
           <label class="checkbox-row"><input type="radio" name="ap-icones" value="campanha" onchange="apAtualizar()"> Todos na cor de destaque 1</label>
         </div>
+      </div>
+
+      <!-- Degradê do título -->
+      <div class="card">
+        <div class="card-title">Degradê do título</div>
+        <label class="checkbox-row"><input type="checkbox" id="ap-tit-on" onchange="apAtualizar()"> Escolher as cores do degradê (senão, usa as cores de destaque)</label>
+        <div class="form-row" id="ap-tit-campos" style="gap:20px;margin-top:10px;">
+          <div class="form-group" style="flex:0 0 auto;"><label>Início</label><input type="color" id="ap-tit1" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:0 0 auto;"><label>Meio</label><input type="color" id="ap-tit2" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:0 0 auto;"><label>Fim</label><input type="color" id="ap-tit3" oninput="apAtualizar()"></div>
+        </div>
+      </div>
+
+      <!-- Textos -->
+      <div class="card">
+        <div class="card-title">Textos</div>
+        <label class="checkbox-row"><input type="checkbox" id="ap-txt-on" onchange="apAtualizar()"> Escolher as cores dos textos</label>
+        <div class="form-row" id="ap-txt-campos" style="gap:20px;margin-top:10px;flex-wrap:wrap;">
+          <div class="form-group" style="flex:0 0 auto;"><label>Títulos dos módulos</label><input type="color" id="ap-txt-titulo" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:0 0 auto;"><label>Descrições dos módulos</label><input type="color" id="ap-txt-desc" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:0 0 auto;"><label>Textos do cabeçalho</label><input type="color" id="ap-txt-sec" oninput="apAtualizar()"></div>
+        </div>
+      </div>
+
+      <!-- Indicador -->
+      <div class="card">
+        <div class="card-title">Indicador de campanha</div>
+        <label class="checkbox-row"><input type="checkbox" id="ap-ind-on" onchange="apAtualizar()"> Escolher as cores do indicador</label>
+        <div class="form-row" id="ap-ind-campos" style="gap:20px;margin-top:10px;flex-wrap:wrap;">
+          <div class="form-group" style="flex:0 0 auto;"><label>Fundo do painel</label><input type="color" id="ap-ind-painel" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:0 0 auto;"><label>Barra da meta</label><input type="color" id="ap-ind-barra" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:0 0 auto;"><label>Lideranças</label><input type="color" id="ap-ind-lid" oninput="apAtualizar()"></div>
+          <div class="form-group" style="flex:0 0 auto;"><label>Dobradas</label><input type="color" id="ap-ind-dob" oninput="apAtualizar()"></div>
+        </div>
+        <span class="hint" style="display:block;margin-top:6px;">Sem cor própria, a barra da meta fica verde, amarela ou vermelha conforme o quanto já foi alcançado.</span>
+      </div>
+
+      <!-- Cor de cada módulo -->
+      <div class="card">
+        <div class="card-title">Cor de cada módulo</div>
+        <span class="hint" style="display:block;margin-bottom:10px;">Marque os módulos que devem ter cor própria no ícone e no brilho. Os demais seguem a opção de ícones acima.</span>
+        <div id="ap-mod-lista" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;"></div>
       </div>
 
       <!-- Efeitos -->
@@ -2161,10 +2212,10 @@ async function carregarAparencia() {
     const c = (AP_DADOS.candidatos || [])[0];
     const titulo = c ? c.nome : (document.getElementById('i-nome')?.value || 'Candidato');
     // Mesmo critério da Home: ano definido na aba Campanha, senão a próxima eleição
-    let ano = CAMPANHA?.ano_eleicao;
+    let ano = AP_DADOS.ano_eleicao;
     if (!ano) {
       const hoje = new Date(); ano = hoje.getFullYear();
-      const resto = CAMPANHA?.tipo === 'municipal' ? 0 : 2;
+      const resto = AP_DADOS.tipo === 'municipal' ? 0 : 2;
       const turno = a => { const d = new Date(a, 9, 1); while (d.getDay() !== 0) d.setDate(d.getDate() + 1); return d; };
       while (ano % 4 !== resto || turno(ano) < hoje) ano++;
     }
@@ -2183,6 +2234,7 @@ function apPreencher(t) {
   $ap('ap-d2').value = t.destaque2;
   document.querySelectorAll('input[name=ap-icones]').forEach(i => i.checked = i.value === t.icones);
   ['particulas', 'brilhos', 'parallax', 'inclinacao'].forEach(k => $ap('ap-' + k).checked = !!t[k]);
+  apPreencherExtra(t);
   apAtualizar();
 }
 function apLer() {
@@ -2200,6 +2252,7 @@ function apLer() {
   };
   if (modo === 'nenhuma') t.fundo_imagem = '';
   else if (modo === 'propria' && $ap('ap-img-url').value.trim()) t.fundo_imagem = $ap('ap-img-url').value.trim();
+  if ($ap('ap-mod-lista')?.children.length) apLerExtra(t);
   return { t, modo };
 }
 function apAtualizar() {
@@ -2218,9 +2271,7 @@ function apAtualizar() {
   p.setProperty('--d1', t.destaque1);
   p.setProperty('--d2', t.destaque2);
   $ap('ap-prev-brilho').style.display = t.brilhos ? '' : 'none';
-  const corIcone = t.icones === 'campanha' ? `color-mix(in srgb, ${t.destaque1} 32%, transparent)` : null;
-  $ap('ap-prev-icone').style.background  = corIcone || 'rgba(21,101,192,.3)';
-  $ap('ap-prev-icone2').style.background = corIcone || 'rgba(124,58,237,.3)';
+  apAtualizarExtra(t);
 }
 async function apEnviarImagem() {
   const f = $ap('ap-img-file').files[0];
@@ -2274,6 +2325,76 @@ async function apRestaurar() {
     apPreencher(Object.assign({}, AP_PADRAO));
     msg('ap-msg', 'Visual padrão restaurado.', true);
   } catch (e) { msg('ap-msg', e.message, false); }
+}
+
+
+/* ── Aparência: cores avançadas (degradê, textos, indicador, módulos) ── */
+const AP_MODULOS = [
+  ['card-mapa-rj', 'Mapa do Estado', '#1565c0'], ['card-mapa-angra', 'Mapa de Angra dos Reis', '#059669'],
+  ['card-mapa-rjcapital', 'Mapa Rio de Janeiro', '#0d9488'], ['card-mapa-pirai', 'Mapa de Piraí', '#059669'],
+  ['card-alice', 'Alice — IA de Campanha', '#6d28d9'], ['card-analise', 'Análise Eleitoral', '#d97706'],
+  ['card-painel-admin', 'Cadastro de Lideranças', '#7c3aed'], ['card-liderancas', 'Lista de Lideranças', '#1565c0'],
+  ['card-agenda', 'Agenda Inteligente', '#0d9488'], ['card-eventos', 'Histórico de Eventos', '#6366f1'],
+  ['card-reunioes', 'Videoconferência', '#0694a2'], ['card-command-center', 'Visão Geral', '#6366f1'],
+  ['card-organograma', 'Organograma Político', '#ea580c'], ['card-admin', 'Gestão de Acessos', '#be123c'],
+  ['card-personalizacao', 'Configurações', '#64748b'],
+];
+// Mistura uma cor hex com branco (para os padrões do degradê)
+function apMisturar(hex, pct) {
+  const n = parseInt(hex.slice(1), 16), a = pct / 100;
+  const c = [n >> 16, n >> 8 & 255, n & 255].map(v => Math.round(v * a + 255 * (1 - a)));
+  return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+}
+function apPreencherExtra(t) {
+  const temTit = !!(t.titulo_cor1 || t.titulo_cor2 || t.titulo_cor3);
+  $ap('ap-tit-on').checked = temTit;
+  $ap('ap-tit1').value = t.titulo_cor1 || '#ffffff';
+  $ap('ap-tit2').value = t.titulo_cor2 || apMisturar(t.destaque1, 35);
+  $ap('ap-tit3').value = t.titulo_cor3 || apMisturar(t.destaque2, 85);
+  const temTxt = !!(t.texto_titulo || t.texto_desc || t.texto_secundario);
+  $ap('ap-txt-on').checked = temTxt;
+  $ap('ap-txt-titulo').value = t.texto_titulo || '#f8f8f8';
+  $ap('ap-txt-desc').value   = t.texto_desc   || '#a8afbd';
+  $ap('ap-txt-sec').value    = t.texto_secundario || '#8b93a5';
+  const temInd = !!(t.ind_painel || t.ind_barra || t.ind_lid || t.ind_dob);
+  $ap('ap-ind-on').checked = temInd;
+  $ap('ap-ind-painel').value = t.ind_painel || t.painel_cor;
+  $ap('ap-ind-barra').value  = t.ind_barra  || '#34d399';
+  $ap('ap-ind-lid').value    = t.ind_lid    || '#3b82f6';
+  $ap('ap-ind-dob').value    = t.ind_dob    || '#34d399';
+  const mc = t.modulos_cores || {};
+  $ap('ap-mod-lista').innerHTML = AP_MODULOS.map(([id, nome, padrao]) => `
+    <label class="checkbox-row" style="margin:0;justify-content:space-between;border:1px solid #e2e8f0;border-radius:10px;padding:7px 10px;">
+      <span style="display:flex;align-items:center;gap:8px;"><input type="checkbox" data-mod-on="${id}" ${mc[id] ? 'checked' : ''} onchange="apAtualizar()"> ${nome}</span>
+      <input type="color" data-mod-cor="${id}" value="${mc[id] || padrao}" oninput="this.closest('label').querySelector('[data-mod-on]').checked=true;apAtualizar()" style="width:40px;height:28px;padding:0;border:0;background:none;">
+    </label>`).join('');
+}
+function apLerExtra(t) {
+  if ($ap('ap-tit-on').checked) { t.titulo_cor1 = $ap('ap-tit1').value; t.titulo_cor2 = $ap('ap-tit2').value; t.titulo_cor3 = $ap('ap-tit3').value; }
+  if ($ap('ap-txt-on').checked) { t.texto_titulo = $ap('ap-txt-titulo').value; t.texto_desc = $ap('ap-txt-desc').value; t.texto_secundario = $ap('ap-txt-sec').value; }
+  if ($ap('ap-ind-on').checked) { t.ind_painel = $ap('ap-ind-painel').value; t.ind_barra = $ap('ap-ind-barra').value; t.ind_lid = $ap('ap-ind-lid').value; t.ind_dob = $ap('ap-ind-dob').value; }
+  const mc = {};
+  document.querySelectorAll('#ap-mod-lista [data-mod-on]').forEach(c => {
+    if (c.checked) mc[c.dataset.modOn] = document.querySelector(`#ap-mod-lista [data-mod-cor="${c.dataset.modOn}"]`).value;
+  });
+  if (Object.keys(mc).length) t.modulos_cores = mc;
+}
+function apAtualizarExtra(t) {
+  $ap('ap-tit-campos').style.opacity = $ap('ap-tit-on').checked ? '1' : '.45';
+  $ap('ap-txt-campos').style.opacity = $ap('ap-txt-on').checked ? '1' : '.45';
+  $ap('ap-ind-campos').style.opacity = $ap('ap-ind-on').checked ? '1' : '.45';
+  const p = $ap('ap-previa').style;
+  const set = (k, v) => v ? p.setProperty(k, v) : p.removeProperty(k);
+  set('--tit1', t.titulo_cor1); set('--tit2', t.titulo_cor2); set('--tit3', t.titulo_cor3);
+  set('--txt-titulo', t.texto_titulo); set('--txt-desc', t.texto_desc); set('--txt-sec', t.texto_secundario);
+  set('--ind-painel', t.ind_painel); set('--ind-barra', t.ind_barra); set('--ind-lid', t.ind_lid); set('--ind-dob', t.ind_dob);
+  const mc = t.modulos_cores || {};
+  const icone = (el, id, padrao) => {
+    const cor = mc[id] || (t.icones === 'campanha' ? t.destaque1 : null);
+    el.style.background = cor ? `color-mix(in srgb, ${cor} 34%, transparent)` : padrao;
+  };
+  icone($ap('ap-prev-icone'), 'card-mapa-angra', 'rgba(5,150,105,.3)');
+  icone($ap('ap-prev-icone2'), 'card-liderancas', 'rgba(21,101,192,.3)');
 }
 
 </script>

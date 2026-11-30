@@ -3038,8 +3038,13 @@ app.post('/api/admin/config/logo', auth, withTenant, pode('config.gerenciar'), c
 // ── Aparência da Home (tenant_config.tema) ─────────────────────
 // { fundo_cor, fundo_imagem ('' = sem imagem, ausente = padrão), fundo_escurecer 0–100,
 //   painel_cor, painel_opacidade 20–95, destaque1, destaque2,
-//   particulas, brilhos, parallax, inclinacao (bool), icones: 'variados'|'campanha' }
-const TEMA_CORES = ['fundo_cor', 'painel_cor', 'destaque1', 'destaque2'];
+//   particulas, brilhos, parallax, inclinacao (bool), icones: 'variados'|'campanha',
+//   titulo_cor1..3, texto_titulo, texto_desc, texto_secundario,
+//   ind_painel, ind_barra, ind_lid, ind_dob, modulos_cores: { 'card-x': '#hex' } }
+const TEMA_CORES = ['fundo_cor', 'painel_cor', 'destaque1', 'destaque2',
+  'titulo_cor1', 'titulo_cor2', 'titulo_cor3',            // degradê do título
+  'texto_titulo', 'texto_desc', 'texto_secundario',      // textos
+  'ind_painel', 'ind_barra', 'ind_lid', 'ind_dob'];      // indicador de campanha
 const TEMA_BOOL  = ['particulas', 'brilhos', 'parallax', 'inclinacao'];
 function _validarTema(t) {
   if (t === null) return { ok: true, valor: null };
@@ -3061,6 +3066,16 @@ function _validarTema(t) {
     } else if (k === 'fundo_imagem') {
       if (typeof v !== 'string' || v.length > 1000 || !/^(https:\/\/|\.\/img\/)/.test(v)) return { ok: false, erro: 'A imagem de fundo precisa ser um link https' };
       out[k] = v;
+    } else if (k === 'modulos_cores') {
+      if (typeof v !== 'object' || Array.isArray(v)) return { ok: false, erro: 'modulos_cores inválido' };
+      const m = {};
+      for (const [card, cor] of Object.entries(v)) {
+        if (!/^card-[a-z0-9-]{1,40}$/.test(card)) return { ok: false, erro: `Módulo inválido: ${card}` };
+        if (cor === null || cor === '') continue;
+        if (typeof cor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(cor)) return { ok: false, erro: `Cor inválida no módulo ${card}` };
+        m[card] = cor;
+      }
+      if (Object.keys(m).length) out[k] = m;
     } else if (k === 'icones') {
       if (!['variados', 'campanha'].includes(v)) return { ok: false, erro: 'icones inválido' };
       out[k] = v;
@@ -3073,7 +3088,8 @@ function _validarTema(t) {
 
 app.get('/api/admin/config/tema', auth, withTenant, pode('config.gerenciar'), comTenantAlvo, async (req, res) => {
   const cfg = await getConfigTenant(req.tenantId);
-  res.json({ tema: cfg.tema || null, cores: cfg.cores || null, candidatos: cfg.candidatos || [] });
+  res.json({ tema: cfg.tema || null, cores: cfg.cores || null, candidatos: cfg.candidatos || [],
+             tipo: cfg.tipo, ano_eleicao: cfg.ano_eleicao });
 });
 
 // body: { tema: {...} }  ou  { tema: null } para voltar ao visual padrão
