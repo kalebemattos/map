@@ -31,7 +31,7 @@ async function getConfigTenant(tenantId) {
 
   try {
     const [cfgRow, candidatos, mapas, regioes] = await Promise.all([
-      dbGet('SELECT nome_sistema, logo_url, cores, home_cards_config, tipo, cidade, cargo, modulos, permissoes FROM tenant_config WHERE tenant_id = $1', [tenantId]),
+      dbGet('SELECT nome_sistema, logo_url, cores, home_cards_config, tipo, cidade, cargo, modulos, permissoes, ano_eleicao FROM tenant_config WHERE tenant_id = $1', [tenantId]),
       dbAll('SELECT chave, nome, cor_fundo, cor_texto, cor_mapa, tem_votos_2022, foto_url, nome_urna_bq, ano_eleicao_bq, cargo_bq, meta_geral FROM tenant_candidatos WHERE tenant_id = $1 ORDER BY ordem ASC', [tenantId]),
       dbAll('SELECT mapa_id AS id, nome, nivel_usuario, badge_fundo, badge_texto, subregioes, COALESCE(visivel, true) AS visivel FROM tenant_mapas WHERE tenant_id = $1', [tenantId]),
       dbAll('SELECT chave, label, cidades, lideres FROM tenant_regioes WHERE tenant_id = $1 ORDER BY ordem ASC', [tenantId]),
@@ -43,6 +43,7 @@ async function getConfigTenant(tenantId) {
       tipo:               cfgRow?.tipo               ?? 'estadual',
       cidade:             cfgRow?.cidade             ?? null,
       cargo:              cfgRow?.cargo              ?? null,
+      ano_eleicao:        cfgRow?.ano_eleicao        ?? null,
       modulos:            cfgRow?.modulos            ?? null,   // null = todos ligados
       permissoes:         cfgRow?.permissoes         ?? null,   // null = padrão do sistema
       nome_sistema:       cfgRow?.nome_sistema       ?? 'Gestão Política',
@@ -525,6 +526,7 @@ app.get('/api/config', async (req, res) => {
       tipo:         cfg.tipo,
       cidade:       cfg.cidade,
       cargo:        cfg.cargo,
+      ano_eleicao:  cfg.ano_eleicao,
       modulos:      cfg.modulos,
       nome_sistema: cfg.nome_sistema,
       logo_url:     cfg.logo_url,
@@ -6279,7 +6281,7 @@ app.get('/api/admin/config/campanha', auth, withTenant, pode('config.gerenciar')
   try {
     const cfg = await getConfigTenant(req.tenantId);
     res.json({
-      tenant_id: req.tenantId, tipo: cfg.tipo, cidade: cfg.cidade, cargo: cfg.cargo,
+      tenant_id: req.tenantId, tipo: cfg.tipo, cidade: cfg.cidade, cargo: cfg.cargo, ano_eleicao: cfg.ano_eleicao,
       modulos: cfg.modulos, nome_sistema: cfg.nome_sistema,
       mapas: cfg.mapas.map(m => m.id),
       cidades_com_mapa: config.mapas.map(m => ({ id: m.id, nome: m.nome })),
@@ -6308,6 +6310,11 @@ app.put('/api/admin/config/campanha', auth, withTenant, pode('config.gerenciar')
     if (b.cidade  !== undefined) set('cidade', cidadeFinal);
     if (b.cargo   !== undefined) set('cargo', String(b.cargo || '').trim() || null);
     if (b.modulos !== undefined) set('modulos', b.modulos === null ? null : JSON.stringify(b.modulos));
+    if (b.ano_eleicao !== undefined) {
+      const ano = b.ano_eleicao === null || b.ano_eleicao === '' ? null : Number(b.ano_eleicao);
+      if (ano !== null && !(Number.isInteger(ano) && ano >= 2000 && ano <= 2100)) return res.status(400).json({ error: 'Ano da eleição inválido' });
+      set('ano_eleicao', ano);
+    }
     if (!campos.length) return res.status(400).json({ error: 'Nenhum campo para atualizar' });
     valores.push(String(req.tenantId));
     await pool.query(`UPDATE tenant_config SET ${campos.join(', ')} WHERE tenant_id = $${valores.length}`, valores);
@@ -6629,6 +6636,7 @@ server.listen(PORT, async () => {
     await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS cargo   TEXT`);
     await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS modulos JSONB`);
     await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS permissoes JSONB`);
+    await pool.query(`ALTER TABLE tenant_config ADD COLUMN IF NOT EXISTS ano_eleicao INTEGER`);
     await pool.query(`ALTER TABLE usuarios      ADD COLUMN IF NOT EXISTS permissoes_extra JSONB`);
     console.log('[migration] multi-tenant municipal OK');
   } catch (e) {
